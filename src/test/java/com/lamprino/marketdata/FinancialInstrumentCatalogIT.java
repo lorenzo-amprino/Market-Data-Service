@@ -44,6 +44,7 @@ class FinancialInstrumentCatalogIT {
     void setUp() {
         jdbcTemplate.update("delete from observed_price");
         jdbcTemplate.update("delete from dividend");
+        jdbcTemplate.update("delete from corporate_action");
         jdbcTemplate.update("delete from provider_identifier");
         jdbcTemplate.update("delete from listing");
         jdbcTemplate.update("delete from venue");
@@ -654,6 +655,89 @@ class FinancialInstrumentCatalogIT {
         assertThat(error.get("code")).isEqualTo("invalid_request");
     }
 
+    @Test
+    void returnsFinancialInstrumentCorporateActionsForDateRangeWithDataProvenance() {
+        OffsetDateTime retrievedAt = OffsetDateTime.parse("2026-05-16T08:00:00Z");
+        insertCorporateAction("33333333-3333-3333-3333-333333333341", "2026-05-15", "split", "2", "1",
+                "Two-for-one split", retrievedAt);
+        insertCorporateAction("33333333-3333-3333-3333-333333333342", "2026-06-15", "merger", null, null,
+                "Merged into Acquirer S.p.A.", retrievedAt.plusMonths(1));
+
+        ResponseEntity<Map> response = restTemplate.getForEntity(
+                "/instruments/{id}/corporate-actions?from={from}&to={to}", Map.class,
+                instrumentId, "2026-05-01", "2026-05-31");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).containsEntry("instrument_id", instrumentId.toString());
+        assertThat(response.getBody()).containsEntry("data_availability", "available");
+        assertThat(response.getBody()).containsEntry("data_availability_reason", null);
+        assertThat((Iterable<?>) response.getBody().get("items"))
+                .singleElement()
+                .satisfies(item -> {
+                    Map<?, ?> corporateAction = (Map<?, ?>) item;
+                    assertThat(corporateAction.get("effective_date")).isEqualTo("2026-05-15");
+                    assertThat(corporateAction.get("action_type")).isEqualTo("split");
+                    assertThat(corporateAction.get("ratio_numerator")).isEqualTo(2.0);
+                    assertThat(corporateAction.get("ratio_denominator")).isEqualTo(1.0);
+                    assertThat(corporateAction.get("target_instrument_id")).isNull();
+                    assertThat(corporateAction.get("description")).isEqualTo("Two-for-one split");
+                    assertThat(corporateAction.get("data_provider")).isEqualTo("yahoo");
+                    assertThat(corporateAction.get("retrieved_at")).isEqualTo("2026-05-16T08:00:00Z");
+                });
+    }
+
+    @Test
+    void preservesFinancialInstrumentDataAvailabilityForCorporateActions() {
+        jdbcTemplate.update("""
+                update financial_instrument
+                set data_availability = ?, data_availability_reason = ?
+                where id = ?
+                """, "unavailable", "provider_unavailable", instrumentId);
+
+        ResponseEntity<Map> response = restTemplate.getForEntity(
+                "/instruments/{id}/corporate-actions?from={from}&to={to}", Map.class,
+                instrumentId, "2026-01-01", "2026-12-31");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).containsEntry("instrument_id", instrumentId.toString());
+        assertThat(response.getBody()).containsEntry("data_availability", "unavailable");
+        assertThat(response.getBody()).containsEntry("data_availability_reason", "provider_unavailable");
+        assertThat((Iterable<?>) response.getBody().get("items")).isEmpty();
+    }
+
+    @Test
+    void rejectsCorporateActionTypesOutsideV1Scope() {
+        OffsetDateTime now = OffsetDateTime.parse("2026-06-01T10:00:00Z");
+
+        assertThatThrownBy(() -> insertCorporateAction("33333333-3333-3333-3333-333333333343", "2026-06-01",
+                "spin_off", null, null, "Out of v1 scope", now))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void returnsNotFoundWhenCorporateActionFinancialInstrumentIsMissing() {
+        UUID missingId = UUID.fromString("33333333-3333-3333-3333-333333333333");
+
+        ResponseEntity<Map> response = restTemplate.getForEntity(
+                "/instruments/{id}/corporate-actions?from={from}&to={to}", Map.class,
+                missingId, "2026-01-01", "2026-12-31");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        Map<?, ?> error = (Map<?, ?>) response.getBody().get("error");
+        assertThat(error.get("code")).isEqualTo("instrument_not_found");
+    }
+
+    @Test
+    void rejectsInvalidCorporateActionDateRange() {
+        ResponseEntity<Map> response = restTemplate.getForEntity(
+                "/instruments/{id}/corporate-actions?from={from}&to={to}", Map.class,
+                instrumentId, "2026-12-31", "2026-01-01");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        Map<?, ?> error = (Map<?, ?>) response.getBody().get("error");
+        assertThat(error.get("code")).isEqualTo("invalid_request");
+    }
+
     private void insertDividend(
             String dividendId,
             String exDate,
@@ -668,6 +752,23 @@ class FinancialInstrumentCatalogIT {
                 ) values (?::uuid, ?, ?::date, ?::date, ?::numeric, ?, ?, ?, ?, ?)
                 """, dividendId, instrumentId, exDate, paymentDate, amount, currency,
                 "yahoo", retrievedAt, retrievedAt, retrievedAt);
+    }
+
+    private void insertCorporateAction(
+            String corporateActionId,
+            String actionDate,
+            String type,
+            String ratioNumerator,
+            String ratioDenominator,
+            String description,
+            OffsetDateTime retrievedAt) {
+        jdbcTemplate.update("""
+                insert into corporate_action (
+                  id, financial_instrument_id, effective_date, action_type, ratio_numerator, ratio_denominator,
+                  description, data_provider_code, retrieved_at, created_at, updated_at
+                ) values (?::uuid, ?, ?::date, ?, ?::numeric, ?::numeric, ?, ?, ?, ?, ?)
+                """, corporateActionId, instrumentId, actionDate, type, ratioNumerator, ratioDenominator,
+                description, "yahoo", retrievedAt, retrievedAt, retrievedAt);
     }
 
     private void insertObservedPrice(

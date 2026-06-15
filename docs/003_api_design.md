@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This document describes the v1 internal HTTP API design for Market Data Service. APIs expose canonical Financial Instruments, Listings, daily Observed Prices, dividends, Data Availability, and explicit discovery/acquisition workflows for instruments not yet known locally.
+This document describes the v1 internal HTTP API design for Market Data Service. APIs expose canonical Financial Instruments, Listings, daily Observed Prices, Dividends, Corporate Actions, Data Availability, and explicit discovery/acquisition workflows for instruments not yet known locally.
 
 ## Design constraints from ADRs
 
@@ -503,7 +503,7 @@ Dividends are returned in their native currency. Missing instrument returns `404
 GET /instruments/{instrument_id}/corporate-actions?from={date}&to={date}&limit={limit}
 ```
 
-Returns v1 Corporate Actions associated with a Financial Instrument: splits, reverse splits, and mergers. Results are ordered by `effective_date` ascending when a range is supplied.
+Returns v1 Corporate Actions associated with a Financial Instrument: splits, reverse splits, and mergers. Results are ordered by `effective_date` ascending when a range is supplied. Corporate Actions are Financial Instrument facts and include Data Provenance.
 
 Response:
 

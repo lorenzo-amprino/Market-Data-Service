@@ -71,10 +71,16 @@ class JdbcFinancialInstrumentCatalogRepository implements FinancialInstrumentCat
     public Optional<FinancialInstrumentDetail> findById(UUID instrumentId) {
         assertJdbcTemplateAvailable();
         return jdbcTemplate.query("""
-                select id, name, instrument_type, isin, issuer, issuer_country, status,
-                       data_availability, data_availability_reason
-                from financial_instrument
-                where id = ?
+                select fi.id, fi.name, fi.instrument_type, fi.isin, fi.issuer, fi.issuer_country, fi.status,
+                       fi.data_availability, fi.data_availability_reason,
+                       em.fund_manager, em.domicile_country, em.ter, em.replication,
+                       em.distribution_policy, em.benchmark, em.index_provider,
+                       bm.maturity_date, bm.coupon, bm.coupon_frequency, bm.currency_code as bond_currency_code,
+                       bm.bond_type
+                from financial_instrument fi
+                left join etf_metadata em on em.financial_instrument_id = fi.id
+                left join bond_metadata bm on bm.financial_instrument_id = fi.id
+                where fi.id = ?
                 """, (rs, rowNum) -> new FinancialInstrumentDetail(
                         rs.getObject("id", UUID.class),
                         rs.getString("name"),
@@ -85,7 +91,7 @@ class JdbcFinancialInstrumentCatalogRepository implements FinancialInstrumentCat
                         rs.getString("status"),
                         rs.getString("data_availability"),
                         rs.getString("data_availability_reason"),
-                        Map.of()), instrumentId)
+                        metadataFor(rs)), instrumentId)
                 .stream()
                 .findFirst();
     }
@@ -190,6 +196,42 @@ class JdbcFinancialInstrumentCatalogRepository implements FinancialInstrumentCat
                 rs.getString("isin"),
                 rs.getString("status"),
                 rs.getString("data_availability"));
+    }
+
+    private Map<String, Object> metadataFor(ResultSet rs) throws SQLException {
+        return switch (rs.getString("instrument_type")) {
+            case "etf" -> etfMetadata(rs);
+            case "bond" -> bondMetadata(rs);
+            default -> Map.of();
+        };
+    }
+
+    private Map<String, Object> etfMetadata(ResultSet rs) throws SQLException {
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        putIfPresent(metadata, "fund_manager", rs.getString("fund_manager"));
+        putIfPresent(metadata, "domicile_country", rs.getString("domicile_country"));
+        putIfPresent(metadata, "ter", rs.getBigDecimal("ter"));
+        putIfPresent(metadata, "replication", rs.getString("replication"));
+        putIfPresent(metadata, "distribution_policy", rs.getString("distribution_policy"));
+        putIfPresent(metadata, "benchmark", rs.getString("benchmark"));
+        putIfPresent(metadata, "index_provider", rs.getString("index_provider"));
+        return metadata;
+    }
+
+    private Map<String, Object> bondMetadata(ResultSet rs) throws SQLException {
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        putIfPresent(metadata, "maturity_date", rs.getObject("maturity_date"));
+        putIfPresent(metadata, "coupon", rs.getBigDecimal("coupon"));
+        putIfPresent(metadata, "coupon_frequency", rs.getString("coupon_frequency"));
+        putIfPresent(metadata, "currency", rs.getString("bond_currency_code"));
+        putIfPresent(metadata, "bond_type", rs.getString("bond_type"));
+        return metadata;
+    }
+
+    private void putIfPresent(Map<String, Object> metadata, String key, Object value) {
+        if (value != null) {
+            metadata.put(key, value);
+        }
     }
 
     private FinancialInstrumentSummary mapInstrumentSummaryWithoutListings(ResultSet rs) throws SQLException {

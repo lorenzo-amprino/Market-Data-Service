@@ -47,6 +47,8 @@ class FinancialInstrumentCatalogIT {
         jdbcTemplate.update("delete from provider_identifier");
         jdbcTemplate.update("delete from listing");
         jdbcTemplate.update("delete from venue");
+        jdbcTemplate.update("delete from etf_metadata");
+        jdbcTemplate.update("delete from bond_metadata");
         jdbcTemplate.update("delete from financial_instrument");
         jdbcTemplate.update("delete from data_provider");
 
@@ -696,6 +698,83 @@ class FinancialInstrumentCatalogIT {
         assertThat(response.getBody()).containsEntry("instrument_type", "etf");
         assertThat(response.getBody()).containsEntry("status", "active");
         assertThat(response.getBody()).containsEntry("data_availability", "available");
+    }
+
+    @Test
+    void exposesEtfMetadataInFinancialInstrumentDetails() {
+        OffsetDateTime now = OffsetDateTime.parse("2026-06-01T10:00:00Z");
+        jdbcTemplate.update("""
+                insert into etf_metadata (
+                  financial_instrument_id, fund_manager, domicile_country, ter, replication,
+                  distribution_policy, benchmark, index_provider, created_at, updated_at
+                ) values (?, ?, ?, ?::numeric, ?, ?, ?, ?, ?, ?)
+                """, instrumentId, "Vanguard", "IE", "0.22", "physical", "accumulating",
+                "FTSE All-World", "FTSE Russell", now, now);
+
+        ResponseEntity<Map> response = restTemplate.getForEntity("/instruments/{id}", Map.class, instrumentId);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> metadata = (Map<String, Object>) response.getBody().get("metadata");
+        assertThat(metadata).containsEntry("fund_manager", "Vanguard");
+        assertThat(metadata).containsEntry("domicile_country", "IE");
+        assertThat(metadata).containsEntry("ter", 0.22);
+        assertThat(metadata).containsEntry("replication", "physical");
+        assertThat(metadata).containsEntry("distribution_policy", "accumulating");
+        assertThat(metadata).containsEntry("benchmark", "FTSE All-World");
+        assertThat(metadata).containsEntry("index_provider", "FTSE Russell");
+    }
+
+    @Test
+    void exposesBondMetadataInFinancialInstrumentDetailsWithoutBondAnalytics() {
+        UUID bondId = UUID.fromString("88888888-8888-8888-8888-888888888888");
+        OffsetDateTime now = OffsetDateTime.parse("2026-06-01T10:00:00Z");
+        jdbcTemplate.update("""
+                insert into financial_instrument (
+                  id, instrument_type, name, isin, issuer, issuer_country, status,
+                  data_availability, universe_member, sync_enabled, created_at, updated_at
+                ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, bondId, "bond", "Italy 4.00% 2035", "IT0000000001", "Republic of Italy", "IT",
+                "active", "available", true, true, now, now);
+        jdbcTemplate.update("""
+                insert into bond_metadata (
+                  financial_instrument_id, maturity_date, coupon, coupon_frequency, currency_code,
+                  bond_type, created_at, updated_at
+                ) values (?, ?::date, ?::numeric, ?, ?, ?, ?, ?)
+                """, bondId, "2035-10-30", "4.00", "annual", "EUR", "government", now, now);
+
+        ResponseEntity<Map> response = restTemplate.getForEntity("/instruments/{id}", Map.class, bondId);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).containsEntry("issuer", "Republic of Italy");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> metadata = (Map<String, Object>) response.getBody().get("metadata");
+        assertThat(metadata).containsEntry("maturity_date", "2035-10-30");
+        assertThat(metadata).containsEntry("coupon", 4.0);
+        assertThat(metadata).containsEntry("coupon_frequency", "annual");
+        assertThat(metadata).containsEntry("currency", "EUR");
+        assertThat(metadata).containsEntry("bond_type", "government");
+        assertThat(metadata).doesNotContainKeys("accrued_interest", "yield", "duration", "clean_price", "dirty_price");
+    }
+
+    @Test
+    void rejectsFinancialInstrumentTypesOutsideV1Scope() {
+        OffsetDateTime now = OffsetDateTime.parse("2026-06-01T10:00:00Z");
+        String[] unsupportedInstrumentTypes = { "fund", "index", "option", "future", "commodity" };
+
+        for (int i = 0; i < unsupportedInstrumentTypes.length; i++) {
+            String unsupportedInstrumentType = unsupportedInstrumentTypes[i];
+            UUID unsupportedInstrumentId = UUID.fromString("99999999-9999-9999-9999-99999999999" + i);
+
+            assertThatThrownBy(() -> jdbcTemplate.update("""
+                    insert into financial_instrument (
+                      id, instrument_type, name, status, data_availability,
+                      universe_member, sync_enabled, created_at, updated_at
+                    ) values (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, unsupportedInstrumentId, unsupportedInstrumentType,
+                    unsupportedInstrumentType + " outside v1", "active", "available", false, true, now, now))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+        }
     }
 
     @Test

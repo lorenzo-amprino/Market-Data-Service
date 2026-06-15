@@ -8,6 +8,15 @@ spring:
     hibernate:
       ddl-auto: validate
 
+market-data:
+  providers:
+    yahoo:
+      base-url: ${YAHOO_FINANCE_BASE_URL:https://query1.finance.yahoo.com}
+    alpha-vantage:
+      base-url: ${ALPHA_VANTAGE_BASE_URL:https://www.alphavantage.co}
+      api-key: ${ALPHA_VANTAGE_API_KEY:}
+      output-size: ${ALPHA_VANTAGE_OUTPUT_SIZE:compact}
+
 management:
   endpoint:
     health:

@@ -21,6 +21,15 @@ class ListingPriceErrorHandler {
                         Map.of())));
     }
 
+    @ExceptionHandler(ListingPriceController.InstrumentNotFoundException.class)
+    ResponseEntity<ErrorResponse> instrumentNotFound() {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(new ErrorResponse(new ErrorBody(
+                        "instrument_not_found",
+                        "Financial Instrument not found",
+                        Map.of())));
+    }
+
     @ExceptionHandler({
             ListingPriceService.InvalidLatestPriceRequestException.class,
             ListingPriceService.InvalidHistoricalPriceRequestException.class

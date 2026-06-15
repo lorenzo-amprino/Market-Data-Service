@@ -43,6 +43,7 @@ class FinancialInstrumentCatalogIT {
     @BeforeEach
     void setUp() {
         jdbcTemplate.update("delete from observed_price");
+        jdbcTemplate.update("delete from dividend");
         jdbcTemplate.update("delete from provider_identifier");
         jdbcTemplate.update("delete from listing");
         jdbcTemplate.update("delete from venue");
@@ -566,6 +567,105 @@ class FinancialInstrumentCatalogIT {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         Map<?, ?> error = (Map<?, ?>) response.getBody().get("error");
         assertThat(error.get("code")).isEqualTo("invalid_request");
+    }
+
+    @Test
+    void returnsFinancialInstrumentDividendsForDateRangeWithDataProvenance() {
+        OffsetDateTime retrievedAt = OffsetDateTime.parse("2026-05-16T08:00:00Z");
+        insertDividend("33333333-3333-3333-3333-333333333331", "2026-05-15", "2026-05-22", "0.43", "EUR", retrievedAt);
+        insertDividend("33333333-3333-3333-3333-333333333332", "2026-06-15", null, "0.44", "EUR", retrievedAt.plusMonths(1));
+
+        ResponseEntity<Map> response = restTemplate.getForEntity(
+                "/instruments/{id}/dividends?from={from}&to={to}", Map.class,
+                instrumentId, "2026-05-01", "2026-05-31");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).containsEntry("instrument_id", instrumentId.toString());
+        assertThat(response.getBody()).containsEntry("currency_policy", "native");
+        assertThat(response.getBody()).containsEntry("data_availability", "available");
+        assertThat(response.getBody()).containsEntry("data_availability_reason", null);
+        assertThat((Iterable<?>) response.getBody().get("items"))
+                .singleElement()
+                .satisfies(item -> {
+                    Map<?, ?> dividend = (Map<?, ?>) item;
+                    assertThat(dividend.get("ex_date")).isEqualTo("2026-05-15");
+                    assertThat(dividend.get("payment_date")).isEqualTo("2026-05-22");
+                    assertThat(dividend.get("amount")).isEqualTo(0.43);
+                    assertThat(dividend.get("currency")).isEqualTo("EUR");
+                    assertThat(dividend.get("data_provider")).isEqualTo("yahoo");
+                    assertThat(dividend.get("retrieved_at")).isEqualTo("2026-05-16T08:00:00Z");
+                });
+    }
+
+    @Test
+    void returnsEmptyDividendRangeForExistingFinancialInstrument() {
+        ResponseEntity<Map> response = restTemplate.getForEntity(
+                "/instruments/{id}/dividends?from={from}&to={to}", Map.class,
+                instrumentId, "2026-01-01", "2026-01-31");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).containsEntry("instrument_id", instrumentId.toString());
+        assertThat(response.getBody()).containsEntry("data_availability", "available");
+        assertThat((Iterable<?>) response.getBody().get("items")).isEmpty();
+    }
+
+    @Test
+    void preservesFinancialInstrumentDataAvailabilityForDividends() {
+        jdbcTemplate.update("""
+                update financial_instrument
+                set data_availability = ?, data_availability_reason = ?
+                where id = ?
+                """, "unavailable", "provider_unavailable", instrumentId);
+
+        ResponseEntity<Map> response = restTemplate.getForEntity(
+                "/instruments/{id}/dividends?from={from}&to={to}", Map.class,
+                instrumentId, "2026-01-01", "2026-12-31");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).containsEntry("instrument_id", instrumentId.toString());
+        assertThat(response.getBody()).containsEntry("data_availability", "unavailable");
+        assertThat(response.getBody()).containsEntry("data_availability_reason", "provider_unavailable");
+        assertThat((Iterable<?>) response.getBody().get("items")).isEmpty();
+    }
+
+    @Test
+    void returnsNotFoundWhenDividendFinancialInstrumentIsMissing() {
+        UUID missingId = UUID.fromString("33333333-3333-3333-3333-333333333333");
+
+        ResponseEntity<Map> response = restTemplate.getForEntity(
+                "/instruments/{id}/dividends?from={from}&to={to}", Map.class,
+                missingId, "2026-01-01", "2026-12-31");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        Map<?, ?> error = (Map<?, ?>) response.getBody().get("error");
+        assertThat(error.get("code")).isEqualTo("instrument_not_found");
+    }
+
+    @Test
+    void rejectsInvalidDividendDateRange() {
+        ResponseEntity<Map> response = restTemplate.getForEntity(
+                "/instruments/{id}/dividends?from={from}&to={to}", Map.class,
+                instrumentId, "2026-12-31", "2026-01-01");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        Map<?, ?> error = (Map<?, ?>) response.getBody().get("error");
+        assertThat(error.get("code")).isEqualTo("invalid_request");
+    }
+
+    private void insertDividend(
+            String dividendId,
+            String exDate,
+            String paymentDate,
+            String amount,
+            String currency,
+            OffsetDateTime retrievedAt) {
+        jdbcTemplate.update("""
+                insert into dividend (
+                  id, financial_instrument_id, ex_date, payment_date, amount, currency_code,
+                  data_provider_code, retrieved_at, created_at, updated_at
+                ) values (?::uuid, ?, ?::date, ?::date, ?::numeric, ?, ?, ?, ?, ?)
+                """, dividendId, instrumentId, exDate, paymentDate, amount, currency,
+                "yahoo", retrievedAt, retrievedAt, retrievedAt);
     }
 
     private void insertObservedPrice(

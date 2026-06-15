@@ -3,6 +3,7 @@ package com.lamprino.marketdata;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.Map;
 import java.util.UUID;
@@ -14,6 +15,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -45,6 +48,7 @@ class FinancialInstrumentCatalogIT {
         jdbcTemplate.update("delete from observed_price");
         jdbcTemplate.update("delete from dividend");
         jdbcTemplate.update("delete from corporate_action");
+        jdbcTemplate.update("delete from backfill_request");
         jdbcTemplate.update("delete from provider_identifier");
         jdbcTemplate.update("delete from listing");
         jdbcTemplate.update("delete from venue");
@@ -802,6 +806,50 @@ class FinancialInstrumentCatalogIT {
     }
 
     @Test
+    void addingFinancialInstrumentToUniverseTriggersInstrumentLevelDefaultBackfillsWithoutChangingDataAvailability() {
+        jdbcTemplate.update("""
+                update financial_instrument
+                set universe_member = false, data_availability = ?, data_availability_reason = ?
+                where id = ?
+                """, "unavailable", "provider_unavailable", instrumentId);
+
+        ResponseEntity<Map> response = restTemplate.exchange(
+                "/instruments/{id}/universe-membership", HttpMethod.PUT,
+                new HttpEntity<>(Map.of("member", true)), Map.class, instrumentId);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).containsEntry("instrument_id", instrumentId.toString());
+        assertThat(response.getBody()).containsEntry("universe_member", true);
+        assertThat(response.getBody()).containsEntry("data_availability", "unavailable");
+        assertThat(response.getBody()).containsEntry("data_availability_reason", "provider_unavailable");
+        assertThat(response.getBody().get("maintenance_data_types"))
+                .isEqualTo(java.util.List.of("metadata", "dividend", "corporate_action"));
+        assertThat((Iterable<?>) response.getBody().get("backfills"))
+                .hasSize(3)
+                .anySatisfy(item -> assertBackfill(item, "financial_instrument", instrumentId, "metadata"))
+                .anySatisfy(item -> assertBackfill(item, "financial_instrument", instrumentId, "dividend"))
+                .anySatisfy(item -> assertBackfill(item, "financial_instrument", instrumentId, "corporate_action"));
+    }
+
+    @Test
+    void addingListingToUniverseTriggersObservedPriceDefaultBackfill() {
+        jdbcTemplate.update("update listing set universe_member = false where id = ?", listingId);
+
+        ResponseEntity<Map> response = restTemplate.exchange(
+                "/listings/{id}/universe-membership", HttpMethod.PUT,
+                new HttpEntity<>(Map.of("member", true)), Map.class, listingId);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).containsEntry("listing_id", listingId.toString());
+        assertThat(response.getBody()).containsEntry("universe_member", true);
+        assertThat(response.getBody().get("maintenance_data_types"))
+                .isEqualTo(java.util.List.of("observed_price"));
+        assertThat((Iterable<?>) response.getBody().get("backfills"))
+                .singleElement()
+                .satisfies(item -> assertBackfill(item, "listing", listingId, "observed_price"));
+    }
+
+    @Test
     void exposesEtfMetadataInFinancialInstrumentDetails() {
         OffsetDateTime now = OffsetDateTime.parse("2026-06-01T10:00:00Z");
         jdbcTemplate.update("""
@@ -876,6 +924,18 @@ class FinancialInstrumentCatalogIT {
                     unsupportedInstrumentType + " outside v1", "active", "available", false, true, now, now))
                     .isInstanceOf(DataIntegrityViolationException.class);
         }
+    }
+
+    private void assertBackfill(Object item, String subjectType, UUID subjectId, String dataType) {
+        Map<?, ?> backfill = (Map<?, ?>) item;
+        assertThat(backfill.get("subject_type")).isEqualTo(subjectType);
+        assertThat(backfill.get("subject_id")).isEqualTo(subjectId.toString());
+        assertThat(backfill.get("data_type")).isEqualTo(dataType);
+        assertThat(backfill.get("status")).isEqualTo("pending");
+        LocalDate expectedToDate = LocalDate.now(java.time.Clock.systemUTC());
+        assertThat(backfill.get("from_date")).isEqualTo(expectedToDate.minusYears(5).toString());
+        assertThat(backfill.get("to_date")).isEqualTo(expectedToDate.toString());
+        assertThat(backfill.get("allow_partial_history")).isEqualTo(true);
     }
 
     @Test

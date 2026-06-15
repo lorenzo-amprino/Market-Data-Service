@@ -286,6 +286,104 @@ class FinancialInstrumentCatalogIT {
     }
 
     @Test
+    void returnsLatestFinancialInstrumentPriceThroughPreferredListing() {
+        OffsetDateTime retrievedAt = OffsetDateTime.parse("2026-06-02T18:10:00Z");
+        insertObservedPrice("2026-06-01", "final", "8.10", "8.20", "8.05", "8.18", "8.12", "1200000", retrievedAt.minusDays(1));
+        insertObservedPrice("2026-06-02", "provisional", "8.18", "8.30", "8.15", "8.25", null, "900000", retrievedAt);
+
+        ResponseEntity<Map> response = restTemplate.getForEntity(
+                "/instruments/{id}/prices/latest", Map.class, instrumentId);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).containsEntry("instrument_id", instrumentId.toString());
+        assertThat(response.getBody()).containsEntry("listing_id", listingId.toString());
+        assertThat(response.getBody()).containsEntry("date", "2026-06-02");
+        assertThat(response.getBody()).containsEntry("price", 8.25);
+        assertThat(response.getBody()).containsEntry("price_kind", "close");
+        assertThat(response.getBody()).containsEntry("status", "provisional");
+        assertThat(response.getBody()).containsEntry("data_availability", "available");
+        assertThat(response.getBody()).containsEntry("data_availability_reason", null);
+        assertThat(response.getBody()).containsEntry("data_provider", "yahoo");
+        assertThat(response.getBody()).containsEntry("retrieved_at", "2026-06-02T18:10:00Z");
+    }
+
+    @Test
+    void canRequestLatestFinalFinancialInstrumentPriceOnly() {
+        OffsetDateTime retrievedAt = OffsetDateTime.parse("2026-06-02T18:10:00Z");
+        insertObservedPrice("2026-06-01", "final", "8.10", "8.20", "8.05", "8.18", "8.12", "1200000", retrievedAt.minusDays(1));
+        insertObservedPrice("2026-06-02", "provisional", "8.18", "8.30", "8.15", "8.25", null, "900000", retrievedAt);
+
+        ResponseEntity<Map> response = restTemplate.getForEntity(
+                "/instruments/{id}/prices/latest?status=final", Map.class, instrumentId);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).containsEntry("listing_id", listingId.toString());
+        assertThat(response.getBody()).containsEntry("date", "2026-06-01");
+        assertThat(response.getBody()).containsEntry("status", "final");
+        assertThat(response.getBody()).containsEntry("price", 8.18);
+    }
+
+    @Test
+    void preservesListingLevelDataAvailabilityForLatestFinancialInstrumentPrice() {
+        jdbcTemplate.update("""
+                update listing
+                set data_availability = ?, data_availability_reason = ?
+                where id = ?
+                """, "unavailable", "provider_unavailable", listingId);
+
+        ResponseEntity<Map> response = restTemplate.getForEntity(
+                "/instruments/{id}/prices/latest", Map.class, instrumentId);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).containsEntry("instrument_id", instrumentId.toString());
+        assertThat(response.getBody()).containsEntry("listing_id", listingId.toString());
+        assertThat(response.getBody()).containsEntry("price", null);
+        assertThat(response.getBody()).containsEntry("data_availability", "unavailable");
+        assertThat(response.getBody()).containsEntry("data_availability_reason", "provider_unavailable");
+        assertThat(response.getBody()).containsEntry("data_provider", null);
+    }
+
+    @Test
+    void returnsDataAvailabilityWhenNoPreferredListingCanBeSelected() {
+        OffsetDateTime now = OffsetDateTime.parse("2026-06-01T10:00:00Z");
+        jdbcTemplate.update("update listing set preferred = false where id = ?", listingId);
+        jdbcTemplate.update("""
+                insert into venue (venue_code, name, country, timezone, calendar_code, created_at, updated_at)
+                values (?, ?, ?, ?, ?, ?, ?)
+                """, "XMIL", "Borsa Italiana", "IT", "Europe/Rome", "XMIL", now, now);
+        jdbcTemplate.update("""
+                insert into listing (
+                  id, financial_instrument_id, venue_code, symbol, currency_code, status,
+                  preferred, data_availability, data_availability_reason, universe_member,
+                  sync_enabled, created_at, updated_at
+                ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, UUID.fromString("77777777-7777-7777-7777-777777777777"), instrumentId,
+                "XMIL", "VWCE", "EUR", "active", false, "available", null, true, true, now, now);
+
+        ResponseEntity<Map> response = restTemplate.getForEntity(
+                "/instruments/{id}/prices/latest", Map.class, instrumentId);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).containsEntry("instrument_id", instrumentId.toString());
+        assertThat(response.getBody()).containsEntry("listing_id", null);
+        assertThat(response.getBody()).containsEntry("price", null);
+        assertThat(response.getBody()).containsEntry("data_availability", "unavailable");
+        assertThat(response.getBody()).containsEntry("data_availability_reason", "no_preferred_listing");
+    }
+
+    @Test
+    void returnsNotFoundWhenLatestFinancialInstrumentPriceInstrumentIsMissing() {
+        UUID missingId = UUID.fromString("33333333-3333-3333-3333-333333333333");
+
+        ResponseEntity<Map> response = restTemplate.getForEntity(
+                "/instruments/{id}/prices/latest", Map.class, missingId);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        Map<?, ?> error = (Map<?, ?>) response.getBody().get("error");
+        assertThat(error.get("code")).isEqualTo("instrument_not_found");
+    }
+
+    @Test
     void returnsDataAvailabilityWhenExistingListingHasNoUsablePrice() {
         jdbcTemplate.update("""
                 update listing

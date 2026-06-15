@@ -347,6 +347,36 @@ create table bond_metadata (
 
 The `financial_instrument_id` should reference an instrument with `instrument_type = 'bond'`; this is enforced by application logic in v1 rather than a database trigger. `bond_type` and `coupon_frequency` remain nullable text fields in v1 because provider classifications vary and several categories can overlap.
 
+### `backfill_request`
+
+Tracks bounded asynchronous default backfills created when a Financial Instrument or Listing enters the Universe. Financial Instrument backfills cover metadata, Dividends, and Corporate Actions; Listing backfills cover Observed Prices. `allow_partial_history=true` records that ingestion should store shorter provider histories when that is all the Data Provider can supply.
+
+```sql
+create table backfill_request (
+  id uuid primary key,
+  subject_type text not null,
+  subject_id uuid not null,
+  data_type text not null,
+  from_date date not null,
+  to_date date not null,
+  status text not null,
+  allow_partial_history boolean not null default true,
+  created_at timestamptz not null,
+  updated_at timestamptz not null,
+
+  constraint backfill_request_subject_type_check
+    check (subject_type in ('financial_instrument', 'listing')),
+  constraint backfill_request_data_type_check
+    check (data_type in ('metadata', 'dividend', 'corporate_action', 'observed_price')),
+  constraint backfill_request_status_check
+    check (status in ('pending', 'running', 'completed', 'failed', 'cancelled')),
+  constraint backfill_request_date_range_check
+    check (from_date <= to_date)
+);
+```
+
+Pending/running backfills are unique per subject and data type so repeated membership updates do not enqueue duplicate work.
+
 ### `instrument_discovery_request`
 
 Tracks asynchronous acquisition requests for candidate instruments or listings selected through Discovery Search or supplied directly by an admin, user, or portfolio-driven workflow. Discovery Search candidates themselves are not persisted in v1 unless acquisition is requested.

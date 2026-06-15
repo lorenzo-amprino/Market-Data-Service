@@ -469,6 +469,69 @@ class FinancialInstrumentCatalogIT {
     }
 
     @Test
+    void returnsHistoricalObservedPricesForFinancialInstrumentThroughPreferredListing() {
+        OffsetDateTime retrievedAt = OffsetDateTime.parse("2026-06-03T18:10:00Z");
+        insertObservedPrice("2026-06-01", "final", "8.10", "8.20", "8.05", "8.18", "8.12", "1200000", retrievedAt.minusDays(2));
+        insertObservedPrice("2026-06-02", "final", "8.18", "8.30", "8.15", "8.25", null, "900000", retrievedAt.minusDays(1));
+        insertObservedPrice("2026-06-03", "provisional", "8.25", "8.40", "8.20", "8.38", "8.31", "1500000", retrievedAt);
+
+        ResponseEntity<Map> response = restTemplate.getForEntity(
+                "/instruments/{id}/prices?from={from}&to={to}", Map.class,
+                instrumentId, "2026-06-02", "2026-06-03");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).containsEntry("instrument_id", instrumentId.toString());
+        assertThat(response.getBody()).containsEntry("listing_id", listingId.toString());
+        assertThat(response.getBody()).containsEntry("currency", "EUR");
+        assertThat(response.getBody()).containsEntry("data_availability", "available");
+        assertThat((Iterable<?>) response.getBody().get("items"))
+                .hasSize(2)
+                .anySatisfy(item -> {
+                    Map<?, ?> price = (Map<?, ?>) item;
+                    assertThat(price.get("date")).isEqualTo("2026-06-02");
+                    assertThat(price.get("adjusted_close")).isNull();
+                    assertThat(price.get("status")).isEqualTo("final");
+                    assertThat(price.get("data_provider")).isEqualTo("yahoo");
+                })
+                .anySatisfy(item -> {
+                    Map<?, ?> price = (Map<?, ?>) item;
+                    assertThat(price.get("date")).isEqualTo("2026-06-03");
+                    assertThat(price.get("adjusted_close")).isEqualTo(8.31);
+                    assertThat(price.get("status")).isEqualTo("provisional");
+                });
+    }
+
+    @Test
+    void returnsDataAvailabilityWhenNoPreferredListingCanBeSelectedForHistoricalFinancialInstrumentPrices() {
+        OffsetDateTime now = OffsetDateTime.parse("2026-06-01T10:00:00Z");
+        jdbcTemplate.update("update listing set preferred = false where id = ?", listingId);
+        jdbcTemplate.update("""
+                insert into venue (venue_code, name, country, timezone, calendar_code, created_at, updated_at)
+                values (?, ?, ?, ?, ?, ?, ?)
+                """, "XMIL", "Borsa Italiana", "IT", "Europe/Rome", "XMIL", now, now);
+        jdbcTemplate.update("""
+                insert into listing (
+                  id, financial_instrument_id, venue_code, symbol, currency_code, status,
+                  preferred, data_availability, data_availability_reason, universe_member,
+                  sync_enabled, created_at, updated_at
+                ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, UUID.fromString("77777777-7777-7777-7777-777777777777"), instrumentId,
+                "XMIL", "VWCE", "EUR", "active", false, "available", null, true, true, now, now);
+
+        ResponseEntity<Map> response = restTemplate.getForEntity(
+                "/instruments/{id}/prices?from={from}&to={to}", Map.class,
+                instrumentId, "2026-06-01", "2026-06-30");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).containsEntry("instrument_id", instrumentId.toString());
+        assertThat(response.getBody()).containsEntry("listing_id", null);
+        assertThat(response.getBody()).containsEntry("currency", null);
+        assertThat(response.getBody()).containsEntry("data_availability", "unavailable");
+        assertThat(response.getBody()).containsEntry("data_availability_reason", "no_preferred_listing");
+        assertThat((Iterable<?>) response.getBody().get("items")).isEmpty();
+    }
+
+    @Test
     void returnsNotFoundWhenHistoricalPriceListingIsMissing() {
         UUID missingId = UUID.fromString("33333333-3333-3333-3333-333333333333");
 
@@ -479,6 +542,19 @@ class FinancialInstrumentCatalogIT {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
         Map<?, ?> error = (Map<?, ?>) response.getBody().get("error");
         assertThat(error.get("code")).isEqualTo("listing_not_found");
+    }
+
+    @Test
+    void returnsNotFoundWhenHistoricalFinancialInstrumentPriceInstrumentIsMissing() {
+        UUID missingId = UUID.fromString("33333333-3333-3333-3333-333333333333");
+
+        ResponseEntity<Map> response = restTemplate.getForEntity(
+                "/instruments/{id}/prices?from={from}&to={to}", Map.class,
+                missingId, "2026-06-01", "2026-06-30");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        Map<?, ?> error = (Map<?, ?>) response.getBody().get("error");
+        assertThat(error.get("code")).isEqualTo("instrument_not_found");
     }
 
     @Test

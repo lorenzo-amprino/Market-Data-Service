@@ -28,10 +28,19 @@ public class ListingPriceService {
     }
 
     public Optional<HistoricalListingPrices> historicalPrices(UUID listingId, LocalDate from, LocalDate to, String interval) {
+        validateHistoricalPriceRequest(from, to, interval);
+        return repository.findHistoricalByListingId(listingId, from, to);
+    }
+
+    public Optional<HistoricalListingPrices> historicalInstrumentPrices(UUID instrumentId, LocalDate from, LocalDate to, String interval) {
+        validateHistoricalPriceRequest(from, to, interval);
+        return repository.findHistoricalByInstrumentId(instrumentId, from, to);
+    }
+
+    private void validateHistoricalPriceRequest(LocalDate from, LocalDate to, String interval) {
         if (from == null || to == null || from.isAfter(to) || rejectsDailyObservedPriceSemantics(interval)) {
             throw new InvalidHistoricalPriceRequestException();
         }
-        return repository.findHistoricalByListingId(listingId, from, to);
     }
 
     private boolean finalOnly(String status) {

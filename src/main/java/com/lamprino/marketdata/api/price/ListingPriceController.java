@@ -58,6 +58,17 @@ class ListingPriceController {
                 .orElseThrow(InstrumentNotFoundException::new);
     }
 
+    @GetMapping("/instruments/{instrumentId}/prices")
+    HistoricalListingPricesResponse historicalForInstrument(
+            @PathVariable UUID instrumentId,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(value = "interval", required = false) String interval) {
+        return service.historicalInstrumentPrices(instrumentId, from, to, interval)
+                .map(HistoricalListingPricesResponse::from)
+                .orElseThrow(InstrumentNotFoundException::new);
+    }
+
     record HistoricalListingPricesResponse(
             @JsonProperty("listing_id") UUID listingId,
             @JsonProperty("instrument_id") UUID instrumentId,

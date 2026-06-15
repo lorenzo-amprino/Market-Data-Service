@@ -106,6 +106,26 @@ class JdbcListingPriceRepository implements ListingPriceRepository {
                 findObservedPrices(listingId, from, to)));
     }
 
+    @Override
+    public Optional<HistoricalListingPrices> findHistoricalByInstrumentId(UUID instrumentId, LocalDate from, LocalDate to) {
+        assertJdbcTemplateAvailable();
+        Optional<PreferredListingDecision> decision = preferredListingDecision(instrumentId);
+        if (decision.isEmpty()) {
+            return Optional.empty();
+        }
+        PreferredListingDecision value = decision.get();
+        if (value.listingId() == null) {
+            return Optional.of(new HistoricalListingPrices(
+                    null,
+                    instrumentId,
+                    null,
+                    "unavailable",
+                    value.dataAvailabilityReason(),
+                    List.of()));
+        }
+        return findHistoricalByListingId(value.listingId(), from, to);
+    }
+
     private Optional<PreferredListingDecision> preferredListingDecision(UUID instrumentId) {
         return jdbcTemplate.query("""
                 with all_listings as (

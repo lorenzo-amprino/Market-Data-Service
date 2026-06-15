@@ -32,6 +32,11 @@ GET /instruments/lookup?isin={isin}
 GET /instruments/lookup?venue_code={venue_code}&symbol={symbol}
 GET /instruments/lookup?provider={provider}&provider_identifier={provider_identifier}
 GET /instruments/{instrument_id}
+GET /instruments/{instrument_id}/listings
+GET /listings/{listing_id}/prices/latest
+GET /listings/{listing_id}/prices?from={from}&to={to}&interval=daily
+GET /instruments/{instrument_id}/prices/latest
+GET /instruments/{instrument_id}/prices?from={from}&to={to}&interval=daily
 ```
 
 These APIs read canonical local database records only and do not call external Data Providers synchronously.

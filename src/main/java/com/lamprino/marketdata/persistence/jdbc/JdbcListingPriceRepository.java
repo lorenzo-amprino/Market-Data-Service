@@ -2,6 +2,8 @@ package com.lamprino.marketdata.persistence.jdbc;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.LocalDate;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -10,7 +12,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Repository;
 
+import com.lamprino.marketdata.domain.model.HistoricalListingPrices;
 import com.lamprino.marketdata.domain.model.LatestListingPrice;
+import com.lamprino.marketdata.domain.model.ObservedListingPrice;
 import com.lamprino.marketdata.domain.repository.ListingPriceRepository;
 
 @Repository
@@ -47,6 +51,54 @@ class JdbcListingPriceRepository implements ListingPriceRepository {
                 .findFirst();
     }
 
+    @Override
+    public Optional<HistoricalListingPrices> findHistoricalByListingId(UUID listingId, LocalDate from, LocalDate to) {
+        assertJdbcTemplateAvailable();
+        Optional<ListingPriceHeader> header = jdbcTemplate.query("""
+                select id as listing_id, financial_instrument_id, currency_code,
+                       data_availability, data_availability_reason
+                from listing
+                where id = ?
+                """, (rs, rowNum) -> new ListingPriceHeader(
+                rs.getObject("listing_id", UUID.class),
+                rs.getObject("financial_instrument_id", UUID.class),
+                rs.getString("currency_code"),
+                rs.getString("data_availability"),
+                rs.getString("data_availability_reason")), listingId)
+                .stream()
+                .findFirst();
+
+        return header.map(value -> new HistoricalListingPrices(
+                value.listingId(),
+                value.instrumentId(),
+                value.currency(),
+                value.dataAvailability(),
+                value.dataAvailabilityReason(),
+                findObservedPrices(listingId, from, to)));
+    }
+
+    private List<ObservedListingPrice> findObservedPrices(UUID listingId, LocalDate from, LocalDate to) {
+        return jdbcTemplate.query("""
+                select price_date, open, high, low, close, adjusted_close, volume, status,
+                       data_provider_code, retrieved_at
+                from observed_price
+                where listing_id = ?
+                  and price_date >= ?
+                  and price_date <= ?
+                order by price_date asc
+                """, (rs, rowNum) -> new ObservedListingPrice(
+                rs.getDate("price_date").toLocalDate(),
+                rs.getBigDecimal("open"),
+                rs.getBigDecimal("high"),
+                rs.getBigDecimal("low"),
+                rs.getBigDecimal("close"),
+                rs.getBigDecimal("adjusted_close"),
+                rs.getBigDecimal("volume"),
+                rs.getString("status"),
+                rs.getString("data_provider_code"),
+                rs.getObject("retrieved_at", java.time.OffsetDateTime.class)), listingId, from, to);
+    }
+
     private LatestListingPrice mapLatestListingPrice(ResultSet rs, boolean finalOnly) throws SQLException {
         boolean hasObservedPrice = rs.getDate("price_date") != null;
         String dataAvailability = hasObservedPrice ? rs.getString("data_availability") : "unavailable";
@@ -76,5 +128,13 @@ class JdbcListingPriceRepository implements ListingPriceRepository {
         if (jdbcTemplate == null) {
             throw new IllegalStateException("Listing price reads require JDBC infrastructure");
         }
+    }
+
+    private record ListingPriceHeader(
+            UUID listingId,
+            UUID instrumentId,
+            String currency,
+            String dataAvailability,
+            String dataAvailabilityReason) {
     }
 }

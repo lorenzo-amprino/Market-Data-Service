@@ -318,6 +318,82 @@ class FinancialInstrumentCatalogIT {
         assertThat(error.get("code")).isEqualTo("listing_not_found");
     }
 
+    @Test
+    void returnsHistoricalObservedPricesForListingDateRange() {
+        OffsetDateTime retrievedAt = OffsetDateTime.parse("2026-06-03T18:10:00Z");
+        insertObservedPrice("2026-06-01", "final", "8.10", "8.20", "8.05", "8.18", "8.12", "1200000", retrievedAt.minusDays(2));
+        insertObservedPrice("2026-06-02", "final", "8.18", "8.30", "8.15", "8.25", null, "900000", retrievedAt.minusDays(1));
+        insertObservedPrice("2026-06-03", "provisional", "8.25", "8.40", "8.20", "8.38", "8.31", "1500000", retrievedAt);
+
+        ResponseEntity<Map> response = restTemplate.getForEntity(
+                "/listings/{id}/prices?from={from}&to={to}", Map.class,
+                listingId, "2026-06-02", "2026-06-03");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).containsEntry("listing_id", listingId.toString());
+        assertThat(response.getBody()).containsEntry("instrument_id", instrumentId.toString());
+        assertThat(response.getBody()).containsEntry("currency", "EUR");
+        assertThat((Iterable<?>) response.getBody().get("items"))
+                .hasSize(2)
+                .anySatisfy(item -> {
+                    Map<?, ?> price = (Map<?, ?>) item;
+                    assertThat(price.get("date")).isEqualTo("2026-06-02");
+                    assertThat(price.get("open")).isEqualTo(8.18);
+                    assertThat(price.get("high")).isEqualTo(8.30);
+                    assertThat(price.get("low")).isEqualTo(8.15);
+                    assertThat(price.get("close")).isEqualTo(8.25);
+                    assertThat(price.get("adjusted_close")).isNull();
+                    assertThat(price.get("volume")).isEqualTo(900000);
+                    assertThat(price.get("status")).isEqualTo("final");
+                    assertThat(price.get("data_provider")).isEqualTo("yahoo");
+                    assertThat(price.get("retrieved_at")).isEqualTo("2026-06-02T18:10:00Z");
+                })
+                .anySatisfy(item -> {
+                    Map<?, ?> price = (Map<?, ?>) item;
+                    assertThat(price.get("date")).isEqualTo("2026-06-03");
+                    assertThat(price.get("adjusted_close")).isEqualTo(8.31);
+                    assertThat(price.get("status")).isEqualTo("provisional");
+                });
+    }
+
+    @Test
+    void returnsEmptyHistoricalPriceRangeForExistingListing() {
+        ResponseEntity<Map> response = restTemplate.getForEntity(
+                "/listings/{id}/prices?from={from}&to={to}", Map.class,
+                listingId, "2026-06-01", "2026-06-30");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).containsEntry("listing_id", listingId.toString());
+        assertThat(response.getBody()).containsEntry("instrument_id", instrumentId.toString());
+        assertThat(response.getBody()).containsEntry("currency", "EUR");
+        assertThat(response.getBody()).containsEntry("data_availability", "available");
+        assertThat((Iterable<?>) response.getBody().get("items")).isEmpty();
+    }
+
+    @Test
+    void returnsNotFoundWhenHistoricalPriceListingIsMissing() {
+        UUID missingId = UUID.fromString("33333333-3333-3333-3333-333333333333");
+
+        ResponseEntity<Map> response = restTemplate.getForEntity(
+                "/listings/{id}/prices?from={from}&to={to}", Map.class,
+                missingId, "2026-06-01", "2026-06-30");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        Map<?, ?> error = (Map<?, ?>) response.getBody().get("error");
+        assertThat(error.get("code")).isEqualTo("listing_not_found");
+    }
+
+    @Test
+    void rejectsIntradayHistoricalPriceSemantics() {
+        ResponseEntity<Map> response = restTemplate.getForEntity(
+                "/listings/{id}/prices?from={from}&to={to}&interval={interval}", Map.class,
+                listingId, "2026-06-01", "2026-06-30", "1h");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        Map<?, ?> error = (Map<?, ?>) response.getBody().get("error");
+        assertThat(error.get("code")).isEqualTo("invalid_request");
+    }
+
     private void insertObservedPrice(
             String priceDate,
             String status,

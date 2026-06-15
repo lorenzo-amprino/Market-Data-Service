@@ -1,10 +1,12 @@
 package com.lamprino.marketdata.application.price;
 
+import java.time.LocalDate;
 import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
 
+import com.lamprino.marketdata.domain.model.HistoricalListingPrices;
 import com.lamprino.marketdata.domain.model.LatestListingPrice;
 import com.lamprino.marketdata.domain.repository.ListingPriceRepository;
 
@@ -21,6 +23,13 @@ public class ListingPriceService {
         return repository.findLatestByListingId(listingId, finalOnly(status));
     }
 
+    public Optional<HistoricalListingPrices> historicalPrices(UUID listingId, LocalDate from, LocalDate to, String interval) {
+        if (from == null || to == null || from.isAfter(to) || rejectsDailyObservedPriceSemantics(interval)) {
+            throw new InvalidHistoricalPriceRequestException();
+        }
+        return repository.findHistoricalByListingId(listingId, from, to);
+    }
+
     private boolean finalOnly(String status) {
         if (status == null || status.isBlank()) {
             return false;
@@ -31,6 +40,13 @@ public class ListingPriceService {
         throw new InvalidLatestPriceRequestException();
     }
 
+    private boolean rejectsDailyObservedPriceSemantics(String interval) {
+        return interval != null && !interval.isBlank() && !"daily".equals(interval.trim());
+    }
+
     public static class InvalidLatestPriceRequestException extends RuntimeException {
+    }
+
+    public static class InvalidHistoricalPriceRequestException extends RuntimeException {
     }
 }

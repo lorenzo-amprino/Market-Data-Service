@@ -21,7 +21,10 @@ class ListingPriceErrorHandler {
                         Map.of())));
     }
 
-    @ExceptionHandler(ListingPriceService.InvalidLatestPriceRequestException.class)
+    @ExceptionHandler({
+            ListingPriceService.InvalidLatestPriceRequestException.class,
+            ListingPriceService.InvalidHistoricalPriceRequestException.class
+    })
     ResponseEntity<ErrorResponse> invalidRequest() {
         return ResponseEntity.badRequest()
                 .body(new ErrorResponse(new ErrorBody(

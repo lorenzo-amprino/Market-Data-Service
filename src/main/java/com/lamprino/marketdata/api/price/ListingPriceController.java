@@ -3,6 +3,7 @@ package com.lamprino.marketdata.api.price;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
@@ -11,10 +12,13 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.format.annotation.DateTimeFormat;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.lamprino.marketdata.application.price.ListingPriceService;
+import com.lamprino.marketdata.domain.model.HistoricalListingPrices;
 import com.lamprino.marketdata.domain.model.LatestListingPrice;
+import com.lamprino.marketdata.domain.model.ObservedListingPrice;
 
 @RestController
 class ListingPriceController {
@@ -25,6 +29,17 @@ class ListingPriceController {
         this.service = service;
     }
 
+    @GetMapping("/listings/{listingId}/prices")
+    HistoricalListingPricesResponse historical(
+            @PathVariable UUID listingId,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(value = "interval", required = false) String interval) {
+        return service.historicalPrices(listingId, from, to, interval)
+                .map(HistoricalListingPricesResponse::from)
+                .orElseThrow(ListingNotFoundException::new);
+    }
+
     @GetMapping("/listings/{listingId}/prices/latest")
     LatestListingPriceResponse latest(
             @PathVariable UUID listingId,
@@ -32,6 +47,52 @@ class ListingPriceController {
         return service.latestPrice(listingId, status)
                 .map(LatestListingPriceResponse::from)
                 .orElseThrow(ListingNotFoundException::new);
+    }
+
+    record HistoricalListingPricesResponse(
+            @JsonProperty("listing_id") UUID listingId,
+            @JsonProperty("instrument_id") UUID instrumentId,
+            String currency,
+            @JsonProperty("data_availability") String dataAvailability,
+            @JsonProperty("data_availability_reason") String dataAvailabilityReason,
+            List<ObservedListingPriceResponse> items) {
+
+        static HistoricalListingPricesResponse from(HistoricalListingPrices prices) {
+            return new HistoricalListingPricesResponse(
+                    prices.listingId(),
+                    prices.instrumentId(),
+                    prices.currency(),
+                    prices.dataAvailability(),
+                    prices.dataAvailabilityReason(),
+                    prices.items().stream().map(ObservedListingPriceResponse::from).toList());
+        }
+    }
+
+    record ObservedListingPriceResponse(
+            LocalDate date,
+            BigDecimal open,
+            BigDecimal high,
+            BigDecimal low,
+            BigDecimal close,
+            @JsonProperty("adjusted_close") BigDecimal adjustedClose,
+            BigDecimal volume,
+            String status,
+            @JsonProperty("data_provider") String dataProvider,
+            @JsonProperty("retrieved_at") OffsetDateTime retrievedAt) {
+
+        static ObservedListingPriceResponse from(ObservedListingPrice price) {
+            return new ObservedListingPriceResponse(
+                    price.date(),
+                    price.open(),
+                    price.high(),
+                    price.low(),
+                    price.close(),
+                    price.adjustedClose(),
+                    price.volume(),
+                    price.status(),
+                    price.dataProvider(),
+                    price.retrievedAt());
+        }
     }
 
     record LatestListingPriceResponse(

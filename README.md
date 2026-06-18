@@ -37,9 +37,10 @@ GET /listings/{listing_id}/prices/latest
 GET /listings/{listing_id}/prices?from={from}&to={to}&interval=daily
 GET /instruments/{instrument_id}/prices/latest
 GET /instruments/{instrument_id}/prices?from={from}&to={to}&interval=daily
+POST /ingestion/manual/observed-prices
 ```
 
-These APIs read canonical local database records only and do not call external Data Providers synchronously.
+Read APIs serve canonical local database records only and do not call external Data Providers synchronously. The manual ingestion endpoint is an explicit maintainer trigger for fetching daily Observed Prices from configured Data Provider adapters and persisting the winning provider's normalized facts locally.
 
 ## Requirements
 
@@ -109,6 +110,33 @@ The `local` profile reads these optional environment variables:
 - `MARKET_DATA_DB_URL`
 - `MARKET_DATA_DB_USERNAME`
 - `MARKET_DATA_DB_PASSWORD`
+
+Provider configuration is environment-driven:
+
+- `YAHOO_FINANCE_BASE_URL` defaults to `https://query1.finance.yahoo.com`
+- `ALPHA_VANTAGE_BASE_URL` defaults to `https://www.alphavantage.co`
+- `ALPHA_VANTAGE_API_KEY` is required when Alpha Vantage fallback is used
+- `ALPHA_VANTAGE_OUTPUT_SIZE` defaults to `compact`
+
+Manual Observed Price ingestion for one known Listing:
+
+```sh
+curl -X POST http://localhost:8080/ingestion/manual/observed-prices \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "financial_instrument_id": "11111111-1111-1111-1111-111111111111",
+    "listing_id": "22222222-2222-2222-2222-222222222222",
+    "provider_identifier": "VWCE.DE",
+    "from": "2026-05-01",
+    "to": "2026-05-31"
+  }'
+```
+
+Verify persisted Observed Prices through the local read API:
+
+```text
+GET /listings/{listing_id}/prices?from=2026-05-01&to=2026-05-31&interval=daily
+```
 
 ## Docker image
 

@@ -46,6 +46,8 @@ class JdbcDataProviderIngestionRepository implements DataProviderIngestionReposi
                       data_provider_code = excluded.data_provider_code,
                       retrieved_at = excluded.retrieved_at,
                       updated_at = excluded.updated_at
+                    where observed_price.status <> 'final'
+                       or (excluded.status = 'final' and observed_price.data_provider_code = excluded.data_provider_code)
                     """, listingId, price.date(), price.open(), price.high(), price.low(), price.close(),
                     price.adjustedClose(), price.volume(), price.status(), price.dataProvider(), price.retrievedAt(), now, now);
         }

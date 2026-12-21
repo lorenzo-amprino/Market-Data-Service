@@ -18,6 +18,12 @@ This document describes the v1 PostgreSQL schema design for Market Data Service.
 - A normalized fact has one winning Data Provider.
 - Default backfills are bounded.
 
+## FIRDS census (V8)
+
+`firds_full` identifies a weekly ESMA FIRDS category C full by release date. It records the provider, ordered archive URLs and UTC retrieval start. `firds_report` references that release and preserves each report by ordinal, including repeated or conflicting evidence for an ISIN and trading MIC. The reported name, full CFI and technical MIC remain separate fields. There are no foreign keys to the canonical catalog.
+
+One transaction inserts the release and its reports in batches. Readers select the newest committed release by date and read that immutable date in ISIN and trading MIC order. A repeated date is a no-op; an interrupted import rolls back, leaving previous releases available. Reconciliation and canonical writes are separate operations.
+
 ## Identifier strategy
 
 The schema uses a mixed identifier strategy:

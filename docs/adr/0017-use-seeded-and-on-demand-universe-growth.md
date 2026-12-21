@@ -1,3 +1,9 @@
-# Use seeded and on-demand Universe growth
+# Separate the weekly FIRDS census from canonical admission and Universe growth
+
+Per [decision #46](https://github.com/lorenzo-amprino/Market-Data-Service/issues/46), collect the weekly ESMA FIRDS FULINS category C full across all reported MICs. Exclude daily deltas and other categories. Publish only complete releases for reconciliation. Retain the reported name and full CFI per ISIN and trading MIC, keeping the technical MIC separate. Neither MIC establishes a Listing, trading currency or Primary designation. A missing report cannot remove or retire a canonical identity.
+
+The census job runs asynchronously on Sundays at 06:00 UTC by default. Override `market-data.firds.cron` with a Spring cron expression or `-` to disable. Canonical reads never trigger it.
+
+## Original policy (superseded for FIRDS coverage)
 
 Market Data Service v1 will not import a global catalog of all investable instruments by default. Instead, the Universe will start from a small configured seed set and grow on demand: explicit Discovery Search may synchronously query Data Providers for candidate instruments or listings, while admin, portfolio-driven, or user-initiated Instrument Discovery Requests trigger acquisition of selected candidates and may add them to the Universe with bounded ingestion and backfill when requested. This keeps a personal-use deployment lightweight and avoids provider load, rate-limit pressure, storage growth, and maintenance work for instruments that no consumer actually needs, while still supporting interactive onboarding of missing instruments.

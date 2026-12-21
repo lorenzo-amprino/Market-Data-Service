@@ -157,7 +157,10 @@ class FirdsListingReconciliationIT {
         var confirmation = RELEASE.plusWeeks(1);
         var confirmationTime = RETRIEVED.plusSeconds(7 * 86400);
         publishEtfp(confirmation, confirmationTime);
-        reconciliation.reconcile(confirmation, confirmationTime, List.of(current), List.of(), List.of());
+        var confirmed = new FirdsListingEvidence.Line(ISIN, "ETFP", ETFP, "A", "WORLD", "EUR", "active", null,
+                FirdsListingEvidence.LineChange.SNAPSHOT, new FirdsListingEvidence.Proof(
+                        "fixture-official-reference", "confirmation", confirmationTime, null));
+        reconciliation.reconcile(confirmation, confirmationTime, List.of(confirmed), List.of(), List.of());
 
         var later = RELEASE.plusWeeks(2);
         var laterTime = RETRIEVED.plusSeconds(14 * 86400);

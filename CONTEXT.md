@@ -18,6 +18,7 @@ _Avoid_: Cash, currency instrument, FX rate
 
 **Listing**:
 A venue-specific occurrence of a Financial Instrument, identified by the Venue and the Listing Symbol used on that Venue. A Listing has its own lifecycle status, such as active, suspended, or delisted, and follows a Market Calendar.
+FIRDS reconciliation admits a Listing only when qualified reference evidence verifies the same trading line, including its trading currency and status. An attested same-line rename or correction preserves identity; a real currency change requires a distinct line and series. Missing reports or trades do not change lifecycle.
 _Avoid_: Ticker as identity, provider symbol, exchange-specific security
 
 **Listing Symbol**:
@@ -53,6 +54,7 @@ _Avoid_: Real-time price, live quote
 
 **Primary Listing**:
 A Listing explicitly designated as primary by the issuer, the Venue or a qualified reference source with verifiable origin. A Financial Instrument may have at most one recorded Primary Listing. Consumers choose the Listing for Latest Price and history explicitly, even when only one Listing exists or is maintained.
+Conflicting current attestations leave no recorded Primary Listing. Replacement and revocation require documented effectiveness.
 _Avoid_: Preferred Listing, default ticker
 
 **Dividend**:

@@ -6,6 +6,8 @@ Consumers choose a Listing from the local catalog and supply its UUID for Latest
 
 `primary` reports an explicit designation for that line by the issuer, Venue or a qualified source with verifiable origin. Record at most one per Financial Instrument. Conflicting current attestations leave all Listings unmarked pending resolution. Neither FIRDS MIC, admission request, Venue priority, uniqueness, trading activity nor prices establish a designation. The marker has no effect on ordering.
 
+FIRDS reconciliation retains the source and originating authority, reference, retrieval time and documented effective date of each Primary attestation. A documented replacement supersedes the same authority's previous designation; an effective revocation withdraws it. Another authority's designation remains current until it is replaced or revoked by that authority. Evidence is retained through conflicts and neither a missing report nor a new Listing is a revocation.
+
 ## Superseded: Select Preferred Listings from canonical Listing reference data
 
 Market Data Service will derive a Financial Instrument's Preferred Listing from canonical Listing reference data, not from Data Provider ordering, price freshness, liquidity, or temporary provider support. The same policy applies to Financial Instrument-level Latest Price and historical Observed Price endpoints in v1.

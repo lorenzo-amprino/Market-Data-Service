@@ -24,6 +24,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import com.lamprino.marketdata.application.ingestion.FirdsCensusJob;
+import com.lamprino.marketdata.application.ingestion.FirdsListingReconciliationJob;
 import com.lamprino.marketdata.application.ingestion.ProviderCalls;
 import com.lamprino.marketdata.domain.firds.FirdsCensus;
 import com.lamprino.marketdata.domain.firds.FirdsFull;
@@ -36,6 +37,9 @@ import com.lamprino.marketdata.domain.repository.UniverseMembershipRepository;
 @SpringBootTest(properties = "market-data.ingestion.providers.esma.backoff=1ms")
 @ActiveProfiles("test")
 class FirdsCensusIT {
+    @Autowired
+    FirdsListingReconciliationJob listings;
+
     @Container
     @ServiceConnection
     static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:17-alpine");
@@ -124,7 +128,7 @@ class FirdsCensusIT {
                 }
             }
         };
-        var job = new FirdsCensusJob(source, census, clock, calls);
+        var job = new FirdsCensusJob(source, census, clock, calls, listings);
         assertThat(census.latest()).isEmpty();
         job.run();
         job.run();

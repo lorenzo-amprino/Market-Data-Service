@@ -145,6 +145,10 @@ The existing `listing.preferred` column stores the explicit Primary Listing desi
 
 `currency_code` is stored as text in v1; a `currency` reference table can be introduced later if needed.
 
+V17 adds FIRDS Listing reconciliation evidence alongside the canonical tables. `firds_listing_line_evidence` preserves the qualified source, source reference, retrieval time and effective date alongside the reported trading MIC, attested line identity, Venue, Symbol, currency, status and any documented MIC alias. `firds_listing_line` associates a stable attested line identity with one Listing UUID and references the admission evidence and last verified line evidence. Unresolved and conflicting evidence stays outside the canonical catalog. A distinct line cannot claim an occupied `venue_code + symbol` key. A same-line rename or correction keeps the Listing UUID and its series.
+
+`firds_listing_lifecycle_evidence` and `firds_listing_primary_evidence` retain explicit events separately from line snapshots. Only effective events attributed to the same Listing can change its lifecycle. The last effective designation or explicit revocation from each authority determines current Primary evidence; contradictory current designations clear the recorded marker without removing the evidence.
+
 ### `data_provider`
 
 Stores Data Providers known by the service. Provider-specific runtime settings such as credentials, rate limits, and endpoint URLs should live in configuration, not necessarily in this table.

@@ -29,6 +29,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.lamprino.marketdata.domain.repository.UniverseMembershipRepository;
 
 @Testcontainers
@@ -110,6 +111,76 @@ class FinancialInstrumentCatalogIT {
                   id, provider_code, provider_identifier, financial_instrument_id, listing_id, created_at, updated_at
                 ) values (?, ?, ?, ?, ?, ?, ?)
                 """, UUID.fromString("44444444-4444-4444-4444-444444444444"), "yahoo", "VWCE.DE", null, listingId, now, now);
+    }
+
+    @Test
+    void enforcesTypeAndGroupTogether() {
+        String update = "update financial_instrument set instrument_type = ?, cfi_group = ?";
+        for (String group : List.of("CI", "CB", "CH", "CS", "CF", "CP", "CM")) {
+            assertThat(jdbcTemplate.update(update, "collective_investment_vehicle", group)).isOne();
+            assertThatThrownBy(() -> jdbcTemplate.update(update, "etf", group))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+        }
+        assertThat(jdbcTemplate.update(update, "etf", "CE")).isOne();
+        for (String type : List.of("stock", "bond", "collective_investment_vehicle", "unknown")) {
+            assertThatThrownBy(() -> jdbcTemplate.update(update, type, "CE"))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+        }
+        assertThatThrownBy(() -> jdbcTemplate.update(update, "collective_investment_vehicle", null))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbcTemplate.update(update, "collective_investment_vehicle", "CX"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void catalogExposesVerifiedGroupsAndFiltersBeforeLimiting() {
+        jdbcTemplate.update("""
+                insert into financial_instrument (id, name, isin, instrument_type, cfi_group, status,
+                    data_availability, created_at, updated_at)
+                values (gen_random_uuid(), 'World Z', 'LU0052221412', 'collective_investment_vehicle', 'CM',
+                        'active', 'available', now(), now()),
+                       (gen_random_uuid(), 'World B', 'US0378331005', 'stock', null, 'active', 'available', now(), now()),
+                       (gen_random_uuid(), 'World A', 'HK0405033157', 'etf', 'CE', 'active', 'available', now(), now())
+                """);
+        JsonNode all = search("q=world");
+        assertThat(all.size()).isEqualTo(4);
+        for (JsonNode item : all) {
+            String isin = item.get("isin").asText();
+            String expected = switch (isin) {
+                case "HK0405033157" -> "CE";
+                case "LU0052221412" -> "CM";
+                default -> null;
+            };
+            JsonNode lookup = restTemplate.getForObject("/instruments/lookup?isin=" + isin, JsonNode.class);
+            JsonNode detail = restTemplate.getForObject("/instruments/" + item.get("instrument_id").asText(), JsonNode.class);
+            for (JsonNode view : List.of(item, lookup.get("instrument"), detail)) {
+                assertThat(view.get("cfi_group").asText(null)).isEqualTo(expected);
+            }
+            if ("CM".equals(expected)) {
+                assertThat(item.get("listings").isEmpty()).isTrue();
+                assertThat(detail.get("metadata").isObject()).isTrue();
+                assertThat(detail.get("metadata").isEmpty()).isTrue();
+            }
+        }
+        assertThat(search("q=world&instrument_type=etf").size()).isEqualTo(2);
+        assertThat(search("q=world&cfi_group=CE").size()).isOne();
+        var combined = search("q=world&instrument_type=collective_investment_vehicle&cfi_group=CM&limit=1");
+        assertThat(combined.size()).isOne();
+        assertThat(combined.get(0).get("isin").asText()).isEqualTo("LU0052221412");
+        assertThat(search("q=world&instrument_type=etf&cfi_group=CB").isEmpty()).isTrue();
+        assertThat(search("q=vwce&cfi_group=CM").isEmpty()).isTrue();
+        for (String invalid : List.of("cfi_group=CE", "q=w&cfi_group=ce", "q=w&cfi_group=",
+                "q=w&instrument_type=ETF", "q=w&instrument_type=etf&instrument_type=etf",
+                "q=w&cfi_group=CE&cfi_group=CM")) {
+            assertThat(restTemplate.getForEntity("/instruments/search?" + invalid, String.class).getStatusCode())
+                    .isEqualTo(HttpStatus.BAD_REQUEST);
+        }
+    }
+
+    private JsonNode search(String parameters) {
+        var response = restTemplate.getForEntity("/instruments/search?" + parameters, JsonNode.class);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        return response.getBody().get("items");
     }
 
     @Test
@@ -907,6 +978,7 @@ class FinancialInstrumentCatalogIT {
 
     @Test
     void referenceMetadataToleratesSevenDaysIndependentOfEnrollment() {
+        jdbcTemplate.update("update financial_instrument set cfi_group = 'CE' where id = ?", instrumentId);
         jdbcTemplate.update("""
                 insert into etf_metadata (financial_instrument_id, fund_manager, retrieved_at, created_at, updated_at)
                 values (?, 'Manager', '2026-05-26 18:15Z', now(), now())
@@ -918,6 +990,7 @@ class FinancialInstrumentCatalogIT {
         for (boolean enrolled : new boolean[] {true, false}) {
             jdbcTemplate.update("update financial_instrument set universe_member = ? where id = ?", enrolled, instrumentId);
             assertThat(restTemplate.getForObject(path, Map.class, instrumentId))
+                    .containsEntry("cfi_group", "CE")
                     .containsEntry("data_availability", "stale")
                     .containsEntry("data_availability_reason", "stale_metadata")
                     .containsEntry("metadata", null);

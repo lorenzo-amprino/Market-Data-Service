@@ -7,6 +7,7 @@ public record FinancialInstrumentSummary(
         UUID instrumentId,
         String name,
         String instrumentType,
+        String cfiGroup,
         String isin,
         String status,
         String dataAvailability,

@@ -11,7 +11,7 @@ import com.lamprino.marketdata.domain.model.ListingDetail;
 
 public interface FinancialInstrumentCatalogRepository {
 
-    List<FinancialInstrumentSummary> search(String query, int limit);
+    List<FinancialInstrumentSummary> search(String query, int limit, String type, String cfiGroup);
 
     Optional<FinancialInstrumentDetail> findById(UUID instrumentId);
 

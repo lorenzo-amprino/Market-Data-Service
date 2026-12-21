@@ -24,12 +24,12 @@ public class FinancialInstrumentCatalogService {
         this.repository = repository;
     }
 
-    public List<FinancialInstrumentSummary> search(String query, Integer limit) {
+    public List<FinancialInstrumentSummary> search(String query, Integer limit, String type, String cfiGroup) {
         String normalizedQuery = query == null ? "" : query.trim();
         if (normalizedQuery.isBlank()) {
             return List.of();
         }
-        return repository.search(normalizedQuery, normalizeLimit(limit));
+        return repository.search(normalizedQuery, normalizeLimit(limit), type, cfiGroup);
     }
 
     public Optional<FinancialInstrumentDetail> findById(UUID instrumentId) {

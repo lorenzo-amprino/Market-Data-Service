@@ -10,6 +10,7 @@ public record FinancialInstrumentDetail(
         UUID instrumentId,
         String name,
         String instrumentType,
+        String cfiGroup,
         String isin,
         String issuer,
         String issuerCountry,
@@ -24,7 +25,7 @@ public record FinancialInstrumentDetail(
                 || !"available".equals(dataAvailability)) {
             return this;
         }
-        return new FinancialInstrumentDetail(instrumentId, name, instrumentType, isin, issuer, issuerCountry,
+        return new FinancialInstrumentDetail(instrumentId, name, instrumentType, cfiGroup, isin, issuer, issuerCountry,
                 status, "stale", "stale_metadata", null);
     }
 }

@@ -20,9 +20,9 @@ This document describes the v1 PostgreSQL schema design for Market Data Service.
 
 ## FIRDS census (V8)
 
-`firds_full` identifies a weekly ESMA FIRDS category C full by release date. It records the provider, ordered archive URLs and UTC retrieval start. `firds_report` references that release and preserves each report by ordinal, including repeated or conflicting evidence for an ISIN and trading MIC. The reported name, full CFI and technical MIC remain separate fields. There are no foreign keys to the canonical catalog.
+`firds_full` identifies a weekly ESMA FIRDS category C full by release date. It records the provider, ordered archive URLs and UTC retrieval start. `firds_report` references that release and preserves each report by ordinal, including repeated or conflicting evidence for an ISIN and trading MIC. The reported name, full CFI and technical MIC remain separate fields.
 
-One transaction inserts the release and its reports in batches. Readers select the newest committed release by date and read that immutable date in ISIN and trading MIC order. A repeated date is a no-op; an interrupted import rolls back, leaving previous releases available. Reconciliation and canonical writes are separate operations.
+One transaction inserts the release and its reports in batches, then reconciles classification and admission from that complete release. Readers select the newest committed release by date and read that immutable date in ISIN and trading MIC order. A repeated date is a no-op; an interrupted import rolls back, leaving previous releases and canonical facts available.
 
 ## Identifier strategy
 
@@ -52,6 +52,8 @@ Stores canonical Financial Instrument identity, common issuer information when a
 create table financial_instrument (
   id uuid primary key,
   instrument_type text not null,
+  cfi_group text null,
+  classification_release date null references firds_full (release_date),
   name text not null,
   isin text null,
   issuer text null,
@@ -64,8 +66,12 @@ create table financial_instrument (
   created_at timestamptz not null,
   updated_at timestamptz not null,
 
-  constraint financial_instrument_type_check
-    check (instrument_type in ('stock', 'etf', 'bond')),
+  constraint financial_instrument_classification_check check (
+    (instrument_type in ('stock', 'bond') and cfi_group is null)
+    or (instrument_type = 'etf' and (cfi_group is null or cfi_group = 'CE'))
+    or (instrument_type = 'collective_investment_vehicle' and cfi_group is not null
+        and cfi_group in ('CI', 'CB', 'CH', 'CS', 'CF', 'CP', 'CM'))
+  ),
   constraint financial_instrument_status_check
     check (status in ('active', 'inactive', 'matured', 'merged')),
   constraint financial_instrument_data_availability_check
@@ -78,6 +84,8 @@ create unique index financial_instrument_isin_unique
 ```
 
 Instrument-type-specific metadata lives in separate tables, not in `financial_instrument`. `issuer` and `issuer_country` are nullable and apply primarily to stock and bond instruments; ETF manager, domicile country, and index provider live in `etf_metadata`.
+
+V13 adds `cfi_group` and `classification_release`, which links the verified classification to its weekly FIRDS full. Full CFI remains in `firds_report`. No groups are inferred for pre-existing rows and no old releases are replayed. A later coherent release updates classification and its provenance together; an older, conflicting or indeterminate release cannot overwrite a more recent verified classification. Existing metadata is retained through changes of type.
 
 ### `venue`
 

@@ -124,7 +124,7 @@ class JdbcFinancialInstrumentCatalogRepository implements FinancialInstrumentCat
                 from listing l
                 join venue v on v.venue_code = l.venue_code
                 where l.financial_instrument_id = ?
-                order by l.preferred desc, l.venue_code asc, l.symbol asc
+                order by l.venue_code asc, l.symbol asc
                 """, (rs, rowNum) -> new ListingDetail(
                         rs.getObject("listing_id", UUID.class),
                         rs.getString("symbol"),
@@ -282,7 +282,7 @@ class JdbcFinancialInstrumentCatalogRepository implements FinancialInstrumentCat
                 select financial_instrument_id, id, venue_code, symbol, currency_code, status, preferred
                 from listing
                 where financial_instrument_id = any (?::uuid[])
-                order by preferred desc, venue_code asc, symbol asc
+                order by venue_code asc, symbol asc
                 """, rs -> {
                     UUID instrumentId = rs.getObject("financial_instrument_id", UUID.class);
                     listingsByInstrumentId.get(instrumentId).add(new ListingSummary(

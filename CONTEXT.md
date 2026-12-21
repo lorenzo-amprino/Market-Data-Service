@@ -32,6 +32,9 @@ _Avoid_: Exchange, market
 A daily unadjusted open-high-low-close-volume record for a Listing. Observed Prices are specific to the Listing's venue, symbol, and trading currency, and may be Provisional or Final.
 _Avoid_: Instrument price, generic price, intraday bar, adjusted price
 
+**Adjusted Daily History**:
+A separate, explicitly requested series of provider-supplied daily bars for one Listing in its trading currency. Each bar identifies the verified OHLC adjustment basis, volume treatment and Data Provenance. It cannot supply an Observed Price, Latest Price or Final close.
+
 **Adjusted Close**:
 A provider-supplied closing price adjusted for corporate actions or distributions. Adjusted Close is optional in v1 and does not replace the unadjusted Observed Price.
 _Avoid_: Adjusted OHLC, normalized price
@@ -48,9 +51,9 @@ _Avoid_: Settled quote, official quote
 The freshest available Observed Price for a Listing. It may be Provisional during an active trading day or Final when no newer provisional price is available.
 _Avoid_: Real-time price, live quote
 
-**Preferred Listing**:
-The Listing selected by Market Data as the default source when a consumer asks for Financial Instrument-level market data. A Preferred Listing is not necessarily the Listing held in a portfolio.
-_Avoid_: Primary security, default ticker
+**Primary Listing**:
+A Listing explicitly designated as primary by the issuer, the Venue or a qualified reference source with verifiable origin. A Financial Instrument may have at most one recorded Primary Listing. Consumers choose the Listing for Latest Price and history explicitly, even when only one Listing exists or is maintained.
+_Avoid_: Preferred Listing, default ticker
 
 **Dividend**:
 A cash distribution associated with a Financial Instrument. Dividends are facts about the Financial Instrument, not about a specific Listing.

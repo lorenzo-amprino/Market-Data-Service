@@ -17,8 +17,10 @@ import javax.xml.stream.XMLStreamReader;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StreamUtils;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.lamprino.marketdata.application.ingestion.ProviderCalls;
 import com.lamprino.marketdata.domain.firds.FirdsFull;
 import com.lamprino.marketdata.domain.firds.FirdsReport;
 import com.lamprino.marketdata.domain.firds.FirdsSource;
@@ -31,8 +33,11 @@ public class EsmaFirds implements FirdsSource {
             "https://firds\\.esma\\.europa\\.eu/firds/FULINS_C_(\\d{8})_(\\d{2})of(\\d{2})\\.zip");
     private final RestClient client;
 
-    public EsmaFirds(RestClient.Builder builder) {
-        client = builder.build();
+    public EsmaFirds(RestClient.Builder builder, ProviderCalls calls) {
+        client = builder.requestInterceptor((request, body, execution) -> {
+            calls.acquire("esma");
+            return execution.execute(request, body);
+        }).build();
     }
 
     @Override
@@ -67,8 +72,13 @@ public class EsmaFirds implements FirdsSource {
         for (String link : full.sources()) {
             String id = link.substring(link.lastIndexOf('/') + 1, link.length() - 4);
             client.get().uri(link).exchange((request, response) -> {
+                if (!response.getStatusCode().is2xxSuccessful()) {
+                    throw new RestClientResponseException(
+                            "FIRDS archive " + id, response.getStatusCode(), response.getStatusText(),
+                            response.getHeaders(), null, null);
+                }
                 try (var zip = new ZipInputStream(response.getBody())) {
-                    if (!response.getStatusCode().is2xxSuccessful() || zip.getNextEntry() == null) {
+                    if (zip.getNextEntry() == null) {
                         throw new IOException("Missing FIRDS archive " + id);
                     }
                     parse(zip, id, sink);

@@ -17,18 +17,20 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.web.client.ResourceAccessException;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import com.lamprino.marketdata.application.ingestion.FirdsCensusJob;
+import com.lamprino.marketdata.application.ingestion.ProviderCalls;
 import com.lamprino.marketdata.domain.firds.FirdsCensus;
 import com.lamprino.marketdata.domain.firds.FirdsFull;
 import com.lamprino.marketdata.domain.firds.FirdsReport;
 import com.lamprino.marketdata.domain.firds.FirdsSource;
 
 @Testcontainers
-@SpringBootTest
+@SpringBootTest(properties = "market-data.ingestion.providers.esma.backoff=1ms")
 @ActiveProfiles("test")
 class FirdsCensusIT {
     @Container
@@ -39,6 +41,8 @@ class FirdsCensusIT {
     FirdsCensus census;
     @Autowired
     JdbcTemplate jdbc;
+    @Autowired
+    ProviderCalls calls;
 
     @Test
     void onlyCompleteReleasesBecomeVisibleAndAbsenceDoesNotRetireInstruments() {
@@ -55,6 +59,7 @@ class FirdsCensusIT {
         var source = new FirdsSource() {
             FirdsFull current = first;
             boolean interrupted;
+            boolean timeout = true;
 
             public FirdsFull latest() {
                 return current;
@@ -62,6 +67,10 @@ class FirdsCensusIT {
 
             public void read(FirdsFull full, Consumer<FirdsReport> sink) {
                 sink.accept(report);
+                if (timeout) {
+                    timeout = false;
+                    throw new ResourceAccessException("archive timeout");
+                }
                 if (interrupted) {
                     for (int i = 0; i < 1100; i++) {
                         sink.accept(report);
@@ -73,7 +82,7 @@ class FirdsCensusIT {
                 }
             }
         };
-        var job = new FirdsCensusJob(source, census, clock);
+        var job = new FirdsCensusJob(source, census, clock, calls);
         assertThat(census.latest()).isEmpty();
         job.run();
         job.run();

@@ -472,7 +472,11 @@ PostgreSQL cannot enforce a polymorphic foreign key from `(subject_type, subject
 
 ## Deferred tables
 
-V1 does not introduce `ingestion_job` or `ingestion_job_item` tables. Ingestion can start with Spring scheduling, structured logs, per-run retry/backoff, and simple checkpointing only where needed. Persistent job and item tracking can be added later if operational needs require resumable multi-item workflows, dashboarding, or manual retry management.
+V1 uses Spring scheduling, structured logs and per-provider request spacing and retry/backoff. Override the defaults with `market-data.ingestion.providers.<provider>.spacing` (1s), `.attempts` (3 total), and `.backoff` (1s, doubled after each transient failure). The weekly FIRDS full uses `market-data.firds.cron` (Sunday at 06:00 UTC by default). A retried archive transfer starts a new publication transaction; failed or incomplete transfers leave the previous full visible.
+
+Final daily OHLCV and delayed-trade schedules are registered independently by qualified feed integrations. No price schedule is registered without such an integration. Final maintenance checks current Listing membership before each window and provider attempt, prioritizes due closes across the feed's Listings, then works through its qualified historical windows. Stored Final dates are the checkpoint; missing dates and exhausted failures remain eligible on the next run. Each validated window is stored in one transaction for its Listing. A stored Final is not replaced by a Provisional or by another provider's values.
+
+There are no `ingestion_job` or `ingestion_job_item` tables. Legacy backfill requests are not consumed by these jobs; dashboards and manual retry management are deferred.
 
 ## Market Calendar days (V10)
 

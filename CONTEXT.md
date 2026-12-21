@@ -84,6 +84,9 @@ _Avoid_: Country, issuer country, venue country
 The organization responsible for maintaining an index or benchmark.
 _Avoid_: Issuer, fund manager, data provider
 
+**FIRDS Census**:
+The reports in a complete ESMA weekly FULINS category C release across all MICs. Each report preserves the ISIN, reported name, full CFI, trading MIC and separate technical MIC. Reconciliation uses these reports as evidence. Census presence alone does not establish a canonical Listing or Universe membership; absence does not establish a lifecycle change.
+
 **Data Provider**:
 An external source from which the Market Data Service retrieves market data, reference data, dividends, or corporate actions.
 _Avoid_: Index provider, vendor, source

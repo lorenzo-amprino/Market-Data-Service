@@ -8,5 +8,5 @@ public record ListingSummary(
         String symbol,
         String currency,
         String status,
-        boolean preferred) {
+        boolean primary) {
 }

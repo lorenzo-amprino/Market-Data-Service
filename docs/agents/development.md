@@ -75,7 +75,7 @@ Do not use SOLID as a reason to create shallow, noisy abstractions.
 
 ## Architecture and domain consistency
 
-- Use the exact domain vocabulary from `CONTEXT.md`: Financial Instrument, Listing, Listing Symbol, Venue, Observed Price, Latest Price, Preferred Listing, Data Provider, Data Availability, Data Provenance, Universe, and related terms.
+- Use the exact domain vocabulary from `CONTEXT.md`: Financial Instrument, Listing, Listing Symbol, Venue, Observed Price, Latest Price, Primary Listing, Data Provider, Data Availability, Data Provenance, Universe, and related terms.
 - Respect existing ADRs. If implementation needs to contradict an ADR, stop and surface the conflict before proceeding.
 - Keep Financial Instrument facts separate from Listing facts.
 - Keep local read APIs independent from synchronous Data Provider calls.

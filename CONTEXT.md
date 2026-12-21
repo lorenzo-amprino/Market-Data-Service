@@ -48,9 +48,9 @@ _Avoid_: Settled quote, official quote
 The freshest available Observed Price for a Listing. It may be Provisional during an active trading day or Final when no newer provisional price is available.
 _Avoid_: Real-time price, live quote
 
-**Preferred Listing**:
-The Listing selected by Market Data as the default source when a consumer asks for Financial Instrument-level market data. A Preferred Listing is not necessarily the Listing held in a portfolio.
-_Avoid_: Primary security, default ticker
+**Primary Listing**:
+A Listing explicitly designated as primary by the issuer, the Venue or a qualified reference source with verifiable origin. A Financial Instrument may have at most one recorded Primary Listing. Consumers choose the Listing for Latest Price and history explicitly, even when only one Listing exists or is maintained.
+_Avoid_: Preferred Listing, default ticker
 
 **Dividend**:
 A cash distribution associated with a Financial Instrument. Dividends are facts about the Financial Instrument, not about a specific Listing.

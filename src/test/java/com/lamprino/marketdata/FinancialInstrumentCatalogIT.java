@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -45,6 +46,7 @@ class FinancialInstrumentCatalogIT {
 
     @BeforeEach
     void setUp() {
+        jdbcTemplate.update("delete from adjusted_price");
         jdbcTemplate.update("delete from observed_price");
         jdbcTemplate.update("delete from dividend");
         jdbcTemplate.update("delete from corporate_action");
@@ -422,6 +424,70 @@ class FinancialInstrumentCatalogIT {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
         Map<?, ?> error = (Map<?, ?>) response.getBody().get("error");
         assertThat(error.get("code")).isEqualTo("listing_not_found");
+    }
+
+    @Test
+    void distinguishesMissingListingFromUnavailableAdjustedHistoryDespiteAdjustedClose() {
+        insertObservedPrice("2026-06-01", "final", "8", "9", "7", "8.18", "8.12", "120",
+                OffsetDateTime.parse("2026-06-01T18:10:00Z"));
+        String path = "/listings/{id}/prices/adjusted?from=2026-06-01&to=2026-06-01";
+        ResponseEntity<Map> known = restTemplate.getForEntity(path, Map.class, listingId);
+        assertThat(known.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(known.getBody()).containsEntry("data_availability", "unavailable")
+                .containsEntry("data_availability_reason", "no_adjusted_price_history")
+                .containsEntry("items", List.of());
+
+        ResponseEntity<Map> missing = restTemplate.getForEntity(path, Map.class, UUID.randomUUID());
+        assertThat(missing.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat((Map) missing.getBody().get("error")).containsEntry("code", "listing_not_found");
+    }
+
+    @Test
+    void adjustedBarsKeepTheirSessionAndSourceWithoutChangingObservedHistoryOrFinalClose() {
+        jdbcTemplate.update("""
+                insert into data_provider (provider_code, name, enabled, created_at, updated_at)
+                values ('fixture', 'Fixture', false, now(), now())
+                """);
+        UUID other = UUID.randomUUID();
+        jdbcTemplate.update("""
+                insert into listing (id, financial_instrument_id, venue_code, symbol, currency_code,
+                    status, data_availability, created_at, updated_at)
+                values (?, ?, 'XETR', 'OTHER', 'USD', 'active', 'available', now(), now())
+                """, other, instrumentId);
+        insertObservedPrice("2026-06-02", "final", "8", "9", "7", "8.18", "8.12", "120",
+                OffsetDateTime.parse("2026-06-02T18:10:00Z"));
+        jdbcTemplate.update("""
+                insert into adjusted_price (listing_id, price_date, open, high, low, close, volume,
+                    ohlc_adjustment_basis, volume_treatment, methodology, venue_differences,
+                    data_provider_code, retrieved_at)
+                select ?, session_date, 4.10, 4.20, 4.00, 4.15, 240, 'splits', 'unadjusted',
+                    'Backward split adjustment', 'Excludes closing auction', 'fixture', '2026-06-04T00:10:00Z'
+                from (values (date '2026-06-03'), (date '2026-06-01'), (date '2026-05-29')) d(session_date)
+                """, listingId);
+
+        String path = "/listings/{id}/prices/adjusted?from=2026-06-01&to=2026-06-03";
+        Map adjusted = restTemplate.getForObject(path, Map.class, listingId);
+        assertThat(adjusted).containsEntry("currency", "EUR").containsEntry("listing_id", listingId.toString())
+                .containsEntry("instrument_id", instrumentId.toString()).containsEntry("data_availability", "available");
+        var bars = (List<?>) adjusted.get("items");
+        assertThat(bars).hasSize(2);
+        assertThat((Map) bars.getFirst()).containsEntry("date", "2026-06-01");
+        assertThat((Map) bars.getLast()).containsEntry("date", "2026-06-03")
+                .containsEntry("open", 4.1).containsEntry("high", 4.2).containsEntry("low", 4.0)
+                .containsEntry("close", 4.15).containsEntry("volume", 240)
+                .containsEntry("ohlc_adjustment_basis", "splits").containsEntry("volume_treatment", "unadjusted")
+                .containsEntry("methodology", "Backward split adjustment")
+                .containsEntry("venue_differences", "Excludes closing auction")
+                .containsEntry("data_provider", "fixture").containsEntry("retrieved_at", "2026-06-04T00:10:00Z");
+        assertThat(restTemplate.getForObject(path, Map.class, other))
+                .containsEntry("currency", "USD").containsEntry("items", List.of());
+
+        Map observed = restTemplate.getForObject("/listings/{id}/prices?from=2026-06-01&to=2026-06-03",
+                Map.class, listingId);
+        assertThat((List<?>) observed.get("items")).singleElement().satisfies(item ->
+                assertThat((Map) item).containsEntry("close", 8.18).containsEntry("adjusted_close", 8.12));
+        assertThat(restTemplate.getForObject("/listings/{id}/prices/latest?status=final", Map.class, listingId))
+                .containsEntry("price", 8.18).containsEntry("date", "2026-06-02");
     }
 
     @Test

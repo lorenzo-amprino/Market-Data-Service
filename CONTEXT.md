@@ -32,6 +32,9 @@ _Avoid_: Exchange, market
 A daily unadjusted open-high-low-close-volume record for a Listing. Observed Prices are specific to the Listing's venue, symbol, and trading currency, and may be Provisional or Final.
 _Avoid_: Instrument price, generic price, intraday bar, adjusted price
 
+**Adjusted Daily History**:
+A separate, explicitly requested series of provider-supplied daily bars for one Listing in its trading currency. Each bar identifies the verified OHLC adjustment basis, volume treatment and Data Provenance. It cannot supply an Observed Price, Latest Price or Final close.
+
 **Adjusted Close**:
 A provider-supplied closing price adjusted for corporate actions or distributions. Adjusted Close is optional in v1 and does not replace the unadjusted Observed Price.
 _Avoid_: Adjusted OHLC, normalized price

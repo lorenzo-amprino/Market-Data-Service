@@ -6,6 +6,7 @@ import java.util.UUID;
 
 import org.springframework.stereotype.Service;
 
+import com.lamprino.marketdata.domain.model.AdjustedListingPrices;
 import com.lamprino.marketdata.domain.model.HistoricalListingPrices;
 import com.lamprino.marketdata.domain.model.LatestListingPrice;
 import com.lamprino.marketdata.domain.repository.ListingPriceRepository;
@@ -25,6 +26,11 @@ public class ListingPriceService {
 
     public Optional<LatestListingPrice> latestInstrumentPrice(UUID instrumentId, String status) {
         return repository.findLatestByInstrumentId(instrumentId, finalOnly(status));
+    }
+
+    public Optional<AdjustedListingPrices> adjustedPrices(UUID listingId, LocalDate from, LocalDate to, String interval) {
+        validateHistoricalPriceRequest(from, to, interval);
+        return repository.findAdjustedByListingId(listingId, from, to);
     }
 
     public Optional<HistoricalListingPrices> historicalPrices(UUID listingId, LocalDate from, LocalDate to, String interval) {

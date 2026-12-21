@@ -23,18 +23,9 @@ public class ListingPriceService {
         return repository.findLatestByListingId(listingId, finalOnly(status));
     }
 
-    public Optional<LatestListingPrice> latestInstrumentPrice(UUID instrumentId, String status) {
-        return repository.findLatestByInstrumentId(instrumentId, finalOnly(status));
-    }
-
     public Optional<HistoricalListingPrices> historicalPrices(UUID listingId, LocalDate from, LocalDate to, String interval) {
         validateHistoricalPriceRequest(from, to, interval);
         return repository.findHistoricalByListingId(listingId, from, to);
-    }
-
-    public Optional<HistoricalListingPrices> historicalInstrumentPrices(UUID instrumentId, LocalDate from, LocalDate to, String interval) {
-        validateHistoricalPriceRequest(from, to, interval);
-        return repository.findHistoricalByInstrumentId(instrumentId, from, to);
     }
 
     private void validateHistoricalPriceRequest(LocalDate from, LocalDate to, String interval) {

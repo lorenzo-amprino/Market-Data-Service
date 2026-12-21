@@ -127,6 +127,8 @@ create index listing_financial_instrument_id_idx
   on listing (financial_instrument_id);
 ```
 
+The existing `listing.preferred` column stores the explicit Primary Listing designation exposed as `primary`. Its default is false and the partial unique index allows at most one per Financial Instrument. Only a qualified attestation can set the marker. No backfill, price selection or ordering is derived from it.
+
 `currency_code` is stored as text in v1; a `currency` reference table can be introduced later if needed.
 
 ### `data_provider`

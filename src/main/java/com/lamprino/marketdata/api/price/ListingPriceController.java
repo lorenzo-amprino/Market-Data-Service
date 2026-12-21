@@ -49,26 +49,6 @@ class ListingPriceController {
                 .orElseThrow(ListingNotFoundException::new);
     }
 
-    @GetMapping("/instruments/{instrumentId}/prices/latest")
-    LatestListingPriceResponse latestForInstrument(
-            @PathVariable UUID instrumentId,
-            @RequestParam(value = "status", required = false) String status) {
-        return service.latestInstrumentPrice(instrumentId, status)
-                .map(LatestListingPriceResponse::from)
-                .orElseThrow(InstrumentNotFoundException::new);
-    }
-
-    @GetMapping("/instruments/{instrumentId}/prices")
-    HistoricalListingPricesResponse historicalForInstrument(
-            @PathVariable UUID instrumentId,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
-            @RequestParam(value = "interval", required = false) String interval) {
-        return service.historicalInstrumentPrices(instrumentId, from, to, interval)
-                .map(HistoricalListingPricesResponse::from)
-                .orElseThrow(InstrumentNotFoundException::new);
-    }
-
     record HistoricalListingPricesResponse(
             @JsonProperty("listing_id") UUID listingId,
             @JsonProperty("instrument_id") UUID instrumentId,
@@ -158,9 +138,5 @@ class ListingPriceController {
 
     @ResponseStatus(HttpStatus.NOT_FOUND)
     static class ListingNotFoundException extends RuntimeException {
-    }
-
-    @ResponseStatus(HttpStatus.NOT_FOUND)
-    static class InstrumentNotFoundException extends RuntimeException {
     }
 }

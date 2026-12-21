@@ -1,4 +1,12 @@
-# Select Preferred Listings from canonical Listing reference data
+# Require explicit Listing selection for Latest Price and history
+
+The decisions in [#56](https://github.com/lorenzo-amprino/Market-Data-Service/issues/56) and [#57](https://github.com/lorenzo-amprino/Market-Data-Service/issues/57) supersede the selection policy below before v1 release.
+
+Consumers choose a Listing from the local catalog and supply its UUID for Latest Price and history. The service never selects a Listing or combines series, even for a singleton, the only maintained Listing or a Primary Listing. ADR 0016 continues to apply to the Listing routes.
+
+`primary` reports an explicit designation for that line by the issuer, Venue or a qualified source with verifiable origin. Record at most one per Financial Instrument. Conflicting current attestations leave all Listings unmarked pending resolution. Neither FIRDS MIC, admission request, Venue priority, uniqueness, trading activity nor prices establish a designation. The marker has no effect on ordering.
+
+## Superseded: Select Preferred Listings from canonical Listing reference data
 
 Market Data Service will derive a Financial Instrument's Preferred Listing from canonical Listing reference data, not from Data Provider ordering, price freshness, liquidity, or temporary provider support. The same policy applies to Financial Instrument-level Latest Price and historical Observed Price endpoints in v1.
 

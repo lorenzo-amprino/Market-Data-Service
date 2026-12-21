@@ -52,35 +52,6 @@ class JdbcListingPriceRepository implements ListingPriceRepository {
     }
 
     @Override
-    public Optional<LatestListingPrice> findLatestByInstrumentId(UUID instrumentId, boolean finalOnly) {
-        assertJdbcTemplateAvailable();
-        Optional<PreferredListingDecision> decision = preferredListingDecision(instrumentId);
-        if (decision.isEmpty()) {
-            return Optional.empty();
-        }
-        PreferredListingDecision value = decision.get();
-        if (value.listingId() == null) {
-            return Optional.of(new LatestListingPrice(
-                    null,
-                    instrumentId,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    "unavailable",
-                    value.dataAvailabilityReason(),
-                    null,
-                    null));
-        }
-        return findLatestByListingId(value.listingId(), finalOnly);
-    }
-
-    @Override
     public Optional<HistoricalListingPrices> findHistoricalByListingId(UUID listingId, LocalDate from, LocalDate to) {
         assertJdbcTemplateAvailable();
         Optional<ListingPriceHeader> header = jdbcTemplate.query("""
@@ -104,78 +75,6 @@ class JdbcListingPriceRepository implements ListingPriceRepository {
                 value.dataAvailability(),
                 value.dataAvailabilityReason(),
                 findObservedPrices(listingId, from, to)));
-    }
-
-    @Override
-    public Optional<HistoricalListingPrices> findHistoricalByInstrumentId(UUID instrumentId, LocalDate from, LocalDate to) {
-        assertJdbcTemplateAvailable();
-        Optional<PreferredListingDecision> decision = preferredListingDecision(instrumentId);
-        if (decision.isEmpty()) {
-            return Optional.empty();
-        }
-        PreferredListingDecision value = decision.get();
-        if (value.listingId() == null) {
-            return Optional.of(new HistoricalListingPrices(
-                    null,
-                    instrumentId,
-                    null,
-                    "unavailable",
-                    value.dataAvailabilityReason(),
-                    List.of()));
-        }
-        return findHistoricalByListingId(value.listingId(), from, to);
-    }
-
-    private Optional<PreferredListingDecision> preferredListingDecision(UUID instrumentId) {
-        return jdbcTemplate.query("""
-                with all_listings as (
-                  select l.id, l.preferred, l.status,
-                         nullif(btrim(l.symbol), '') is not null
-                           and nullif(btrim(l.currency_code), '') is not null
-                           and nullif(btrim(v.calendar_code), '') is not null as has_required_reference_data
-                  from listing l
-                  join venue v on v.venue_code = l.venue_code
-                  where l.financial_instrument_id = ?
-                ), active_listings as (
-                  select * from all_listings where status = 'active'
-                ), usable_listings as (
-                  select * from active_listings where has_required_reference_data
-                ), usable_preferred_listings as (
-                  select * from usable_listings where preferred = true
-                ), counts as (
-                  select
-                    (select count(*) from active_listings) as active_count,
-                    (select count(*) from usable_listings) as usable_count,
-                    (select count(*) from usable_preferred_listings) as usable_preferred_count,
-                    exists(select 1 from all_listings where preferred = true) as has_preferred_marker
-                )
-                select fi.id as instrument_id,
-                       case
-                         when c.has_preferred_marker and c.usable_preferred_count = 0 then null
-                         when c.usable_preferred_count = 1 then (select id from usable_preferred_listings limit 1)
-                         when c.usable_preferred_count > 1 then null
-                         when c.active_count = 0 then null
-                         when c.usable_count = 0 then null
-                         when c.usable_count = 1 then (select id from usable_listings limit 1)
-                         else null
-                       end as listing_id,
-                       case
-                         when c.has_preferred_marker and c.usable_preferred_count = 0 then 'primary_listing_unusable'
-                         when c.usable_preferred_count > 1 then 'ambiguous_preferred_listing'
-                         when c.usable_preferred_count = 1 then null
-                         when c.active_count = 0 then 'no_active_listing'
-                         when c.usable_count = 0 then 'preferred_listing_unusable'
-                         when c.usable_count = 1 then null
-                         else 'no_preferred_listing'
-                       end as data_availability_reason
-                from financial_instrument fi
-                cross join counts c
-                where fi.id = ?
-                """, (rs, rowNum) -> new PreferredListingDecision(
-                rs.getObject("listing_id", UUID.class),
-                rs.getString("data_availability_reason")), instrumentId, instrumentId)
-                .stream()
-                .findFirst();
     }
 
     private List<ObservedListingPrice> findObservedPrices(UUID listingId, LocalDate from, LocalDate to) {
@@ -236,11 +135,6 @@ class JdbcListingPriceRepository implements ListingPriceRepository {
             UUID instrumentId,
             String currency,
             String dataAvailability,
-            String dataAvailabilityReason) {
-    }
-
-    private record PreferredListingDecision(
-            UUID listingId,
             String dataAvailabilityReason) {
     }
 }

@@ -243,6 +243,12 @@ Ingestion upserts may update a provisional record to final for the same `(listin
 
 Latest price endpoints query `observed_price` directly using `(listing_id, price_date desc)` in v1. No separate `latest_price` table is required initially.
 
+### Current price facts (V16)
+
+Final close uses `observed_price` with Final status and the Listing's Market Calendar. `delayed_trade` stores eligible executions separately by Listing, session date and stable execution identifier. It preserves the execution MIC, execution instant, price in the Listing's trading currency, provenance and cancellation state. A writer must establish execution eligibility and attribution before storage (decision #58). Correct an execution under its existing identity and mark a cancellation on the existing row so the next valid execution within the session remains selectable. The read orders valid rows by execution time.
+
+`current_price_maintenance` records independent operational state for `delayed_trade` and `final_close` per Listing. It is separate from Universe membership and does not override usable stored prices. The migration does not qualify or enable any feed.
+
 ### `adjusted_price`
 
 V12 stores one provider-supplied adjusted OHLCV bar per `(listing_id, price_date)` independently of `observed_price`. The Listing supplies trading currency, and `price_date` is its Venue session date, independent of the retrieval timestamp. Each row carries the winning provider, retrieval time, verified OHLC basis, volume treatment, methodology and any known Venue differences. Writers must verify the source conventions before admission (ADR 0007); database checks constrain the supported vocabulary but cannot verify provider claims. No feed is enabled by this migration.

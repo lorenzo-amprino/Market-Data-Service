@@ -51,6 +51,15 @@ _Avoid_: Settled quote, official quote
 The freshest available Observed Price for a Listing. It may be Provisional during an active trading day or Final when no newer provisional price is available.
 _Avoid_: Real-time price, live quote
 
+**Current Price**:
+Two independent price facts for one Listing: Delayed Trade and Final close. Neither fact substitutes for the other. The Financial Instrument read returns a collection of Listing results without selecting a Listing.
+
+**Delayed Trade**:
+The latest eligible, non-cancelled execution observable for a Listing in its most recently started Market Calendar session. The execution timestamp determines recency, independent of retrieval time.
+
+**Final close**:
+The unadjusted close of a Final Observed Price for a completed session. A prior Final stays usable until a newer Final is expected by the Listing's Market Calendar.
+
 **Primary Listing**:
 A Listing explicitly designated as primary by the issuer, the Venue or a qualified reference source with verifiable origin. A Financial Instrument may have at most one recorded Primary Listing. Consumers choose the Listing for Latest Price and history explicitly, even when only one Listing exists or is maintained.
 _Avoid_: Preferred Listing, default ticker

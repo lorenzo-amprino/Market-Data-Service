@@ -68,6 +68,8 @@ class FinancialInstrumentCatalogIT {
                   ('XETR', '2026-06-01', '2026-06-01 07:00Z', '2026-06-01 15:30Z', '2026-06-01 18:30Z'),
                   ('XETR', '2026-06-02', '2026-06-02 07:00Z', '2026-06-02 15:30Z', '2026-06-02 18:30Z')
                 """);
+        jdbcTemplate.update("delete from current_price_maintenance");
+        jdbcTemplate.update("delete from delayed_trade");
         jdbcTemplate.update("delete from adjusted_price");
         jdbcTemplate.update("delete from observed_price");
         jdbcTemplate.update("delete from dividend");
@@ -111,6 +113,206 @@ class FinancialInstrumentCatalogIT {
                   id, provider_code, provider_identifier, financial_instrument_id, listing_id, created_at, updated_at
                 ) values (?, ?, ?, ?, ?, ?, ?)
                 """, UUID.fromString("44444444-4444-4444-4444-444444444444"), "yahoo", "VWCE.DE", null, listingId, now, now);
+    }
+
+    private Map current() {
+        return restTemplate.getForObject("/listings/{id}/prices/current", Map.class, listingId);
+    }
+
+    @Test
+    void currentReturnsOnlyUnadjustedFinalWhileWaitingForPublication() {
+        insertObservedPrice("2026-06-01", "final", "8", "9", "7", "8.18", "8.12", "120",
+                OffsetDateTime.parse("2026-06-01T18:10:00Z"));
+        insertObservedPrice("2026-06-02", "provisional", "9", "10", "8", "9.50", null, "120",
+                OffsetDateTime.parse("2026-06-02T15:10:00Z"));
+        jdbcTemplate.update("""
+                insert into adjusted_price (listing_id, price_date, open, high, low, close, volume,
+                  ohlc_adjustment_basis, volume_treatment, methodology, data_provider_code, retrieved_at)
+                values (?, '2026-06-02', 6, 6, 6, 6, 120, 'splits', 'unadjusted', 'Backward split adjustment',
+                  'yahoo', '2026-06-02T18:10:00Z')
+                """, listingId);
+        Map result = current();
+        assertThat(result).containsEntry("instrument_id", instrumentId.toString())
+                .containsEntry("listing_id", listingId.toString()).containsEntry("venue_code", "XETR")
+                .containsEntry("symbol", "VWCE").containsEntry("currency", "EUR");
+        assertThat((Map) result.get("final_close")).containsEntry("price", 8.18)
+                .containsEntry("session_date", "2026-06-01").containsEntry("data_provider", "yahoo")
+                .containsEntry("retrieved_at", "2026-06-01T18:10:00Z").containsEntry("data_availability", "available")
+                .containsEntry("data_availability_reason", null).doesNotContainKey("executed_at");
+        assertThat((Map) result.get("delayed_trade")).containsEntry("price", null)
+                .containsEntry("data_availability_reason", "not_maintained");
+    }
+
+    @Test
+    void currentReturnsEachListingInOrderAndValidatesListingFilters() {
+        UUID sameVenue = insertCurrentListing(instrumentId, "XETR", "AAA");
+        jdbcTemplate.update("""
+                insert into venue (venue_code, name, country, timezone, calendar_code, created_at, updated_at)
+                values ('XMIL', 'Milan', 'IT', 'Europe/Rome', 'XETR', now(), now())
+                """);
+        UUID otherVenue = insertCurrentListing(instrumentId, "XMIL", "AAA");
+        UUID otherInstrument = UUID.randomUUID();
+        jdbcTemplate.update("""
+                insert into financial_instrument (id, instrument_type, name, status, data_availability,
+                  created_at, updated_at)
+                values (?, 'etf', 'Other ETF', 'active', 'available', now(), now())
+                """, otherInstrument);
+        insertObservedPrice("2026-06-01", "final", "8", "9", "7", "8.18", null, "120",
+                OffsetDateTime.parse("2026-06-01T18:10:00Z"));
+
+        String path = "/instruments/{id}/prices/current";
+        String filtered = path + "?listing_id={listingId}";
+        Map empty = restTemplate.getForObject(path, Map.class, otherInstrument);
+        assertThat(empty).containsEntry("items", List.of());
+        UUID foreignListing = insertCurrentListing(otherInstrument, "XETR", "ZZZ");
+        List<?> items = (List<?>) restTemplate.getForObject(path, Map.class, instrumentId).get("items");
+        assertThat(items.stream().map(item -> ((Map) item).get("listing_id")).toList())
+                .containsExactly(sameVenue.toString(), listingId.toString(), otherVenue.toString());
+        assertThat((Map) ((Map) items.getFirst()).get("final_close")).containsEntry("price", null);
+        assertThat((Map) ((Map) items.get(1)).get("final_close")).containsEntry("price", 8.18);
+        assertThat(restTemplate.getForObject(filtered, Map.class, instrumentId, sameVenue))
+                .containsEntry("items", List.of(items.getFirst()));
+        assertThat(restTemplate.getForEntity(filtered, Map.class, instrumentId, foreignListing).getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(restTemplate.getForEntity(filtered, Map.class, instrumentId, UUID.randomUUID()).getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(restTemplate.getForEntity(path, Map.class, UUID.randomUUID()).getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(restTemplate.getForEntity("/listings/{id}/prices/current", Map.class, UUID.randomUUID())
+                .getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+    }
+
+    private UUID insertCurrentListing(UUID owner, String venueCode, String symbol) {
+        UUID id = UUID.randomUUID();
+        jdbcTemplate.update("""
+                insert into listing (id, financial_instrument_id, venue_code, symbol, currency_code,
+                    status, data_availability, created_at, updated_at)
+                values (?, ?, ?, ?, 'EUR', 'active', 'available', now(), now())
+                """, id, owner, venueCode, symbol);
+        return id;
+    }
+
+    @Test
+    void currentTradeUsesSessionAndExecutionOrderAndAppliesCorrectionsAndCancellations() {
+        UUID otherListing = insertCurrentListing(instrumentId, "XETR", "OTHER");
+        insertDelayedTrade(otherListing, "other", "2026-06-02", "2026-06-02T15:15:00Z", "12");
+        insertDelayedTrade(listingId, "first", "2026-06-02", "2026-06-02T10:00:00Z", "9.50");
+        insertDelayedTrade(listingId, "second", "2026-06-02", "2026-06-02T11:00:00Z", "9.75");
+        jdbcTemplate.update("update delayed_trade set retrieved_at = '2026-06-02T17:00:00Z' where trade_id = 'first'");
+
+        assertThat((Map) current().get("delayed_trade")).containsEntry("price", 9.75)
+                .containsEntry("executed_at", "2026-06-02T11:00:00Z").containsEntry("session_date", "2026-06-02")
+                .containsEntry("retrieved_at", "2026-06-02T16:00:00Z").containsEntry("data_provider", "yahoo")
+                .containsEntry("data_availability", "available").containsEntry("data_availability_reason", null);
+        assertThat((Map) current().get("final_close")).containsEntry("price", null);
+
+        jdbcTemplate.update("update delayed_trade set price = 9.80 where trade_id = 'second'");
+        assertThat((Map) current().get("delayed_trade")).containsEntry("price", 9.80);
+        jdbcTemplate.update("update delayed_trade set cancelled = true where trade_id = 'second'");
+        assertThat((Map) current().get("delayed_trade")).containsEntry("price", 9.50);
+        jdbcTemplate.update("update delayed_trade set cancelled = true where trade_id = 'first'");
+        assertThat((Map) current().get("delayed_trade")).containsEntry("price", null)
+                .containsEntry("data_availability", "unavailable")
+                .containsEntry("data_availability_reason", "no_trade_observed_for_session");
+    }
+
+    private void insertDelayedTrade(UUID id, String tradeId, String sessionDate, String executedAt, String price) {
+        jdbcTemplate.update("""
+                insert into delayed_trade (listing_id, trade_id, session_date, execution_mic, executed_at,
+                  price, data_provider_code, retrieved_at)
+                values (?, ?, ?::date, 'XETA', ?::timestamptz, ?::numeric, 'yahoo', '2026-06-02T16:00:00Z')
+                """, id, tradeId, sessionDate, executedAt, price);
+    }
+
+    @Test
+    void currentKeepsUsableFactsAfterFailureButRollsOverAtOpeningAndFinalDeadline() {
+        insertDelayedTrade(listingId, "prior-trade", "2026-06-01", "2026-06-01T10:00:00Z", "8.20");
+        insertObservedPrice("2026-06-01", "final", "8", "9", "7", "8.18", null, "120",
+                OffsetDateTime.parse("2026-06-01T18:10:00Z"));
+        jdbcTemplate.update("""
+                insert into current_price_maintenance (listing_id, fact, state)
+                values (?, 'delayed_trade', 'provider_unavailable'), (?, 'final_close', 'provider_unavailable')
+                """, listingId, listingId);
+        jdbcTemplate.update("""
+                update market_calendar_day set opens_at = null, closes_at = null, final_expected_at = null
+                where session_date = '2026-06-02'
+                """);
+
+        Map holiday = current();
+        assertThat((Map) holiday.get("delayed_trade")).containsEntry("price", 8.20)
+                .containsEntry("data_availability", "available").containsEntry("session_date", "2026-06-01");
+        assertThat((Map) holiday.get("final_close")).containsEntry("price", 8.18)
+                .containsEntry("data_availability", "available");
+
+        jdbcTemplate.update("""
+                update market_calendar_day set opens_at = '2026-06-02T18:15:00Z',
+                  closes_at = '2026-06-02T19:00:00Z', final_expected_at = '2026-06-02T20:00:00Z'
+                where session_date = '2026-06-02'
+                """);
+        Map opening = current();
+        assertThat((Map) opening.get("delayed_trade")).containsEntry("price", null)
+                .containsEntry("data_availability_reason", "provider_unavailable");
+        assertThat((Map) opening.get("final_close")).containsEntry("price", 8.18);
+
+        jdbcTemplate.update("""
+                update market_calendar_day set opens_at = '2026-06-02T07:00:00Z',
+                  closes_at = '2026-06-02T15:30:00Z', final_expected_at = '2026-06-02T18:15:00Z'
+                where session_date = '2026-06-02'
+                """);
+        insertDelayedTrade(listingId, "new-trade", "2026-06-02", "2026-06-02T14:00:00Z", "8.50");
+        Map overdue = current();
+        assertThat((Map) overdue.get("delayed_trade")).containsEntry("price", 8.50);
+        assertThat((Map) overdue.get("final_close")).containsEntry("price", null)
+                .containsEntry("data_availability", "stale").containsEntry("data_availability_reason", "provider_unavailable");
+        insertObservedPrice("2026-06-02", "final", "8", "9", "7", "8.60", null, "120",
+                OffsetDateTime.parse("2026-06-02T18:15:00Z"));
+        assertThat((Map) current().get("final_close")).containsEntry("price", 8.60)
+                .containsEntry("data_availability", "available").containsEntry("session_date", "2026-06-02");
+
+        jdbcTemplate.update("delete from market_calendar_day where session_date = '2026-06-02'");
+        Map missingSchedule = current();
+        assertThat((Map) missingSchedule.get("delayed_trade")).containsEntry("price", null)
+                .containsEntry("data_availability_reason", "market_calendar_unavailable");
+        assertThat((Map) missingSchedule.get("final_close")).containsEntry("price", null)
+                .containsEntry("data_availability_reason", "market_calendar_unavailable");
+    }
+
+    @Test
+    void currentDistinguishesUnmaintainedFactsFromMissingValuesForMaintainedFacts() {
+        Map empty = current();
+        assertThat((Map) empty.get("delayed_trade")).containsEntry("price", null)
+                .containsEntry("data_availability_reason", "not_maintained");
+        assertThat((Map) empty.get("final_close")).containsEntry("price", null)
+                .containsEntry("data_availability_reason", "not_maintained");
+
+        jdbcTemplate.update("""
+                insert into current_price_maintenance (listing_id, fact, state)
+                values (?, 'delayed_trade', 'maintained'), (?, 'final_close', 'maintained')
+                """, listingId, listingId);
+        Map maintained = current();
+        assertThat((Map) maintained.get("delayed_trade")).containsEntry("price", null)
+                .containsEntry("data_availability_reason", "no_trade_observed_for_session");
+        assertThat((Map) maintained.get("final_close")).containsEntry("price", null)
+                .containsEntry("data_availability_reason", "no_final_price");
+    }
+
+    @Test
+    void currentRequiresTheSessionToCloseEvenWhenAFinalRowIsAlreadyStored() {
+        insertObservedPrice("2026-06-01", "final", "8", "9", "7", "8.18", null, "120",
+                OffsetDateTime.parse("2026-06-01T18:10:00Z"));
+        insertObservedPrice("2026-06-02", "final", "9", "10", "8", "9.50", null, "120",
+                OffsetDateTime.parse("2026-06-02T18:10:00Z"));
+        jdbcTemplate.update("""
+                update market_calendar_day set closes_at = '2026-06-02T18:20:00Z'
+                where session_date = '2026-06-02'
+                """);
+        assertThat((Map) current().get("final_close")).containsEntry("price", 8.18);
+
+        jdbcTemplate.update("""
+                update market_calendar_day set closes_at = '2026-06-02T18:15:00Z', final_expected_at = null
+                where session_date = '2026-06-02'
+                """);
+        assertThat((Map) current().get("final_close")).containsEntry("price", 9.50);
     }
 
     @Test

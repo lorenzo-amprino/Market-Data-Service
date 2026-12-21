@@ -4,6 +4,8 @@ Per [decision #46](https://github.com/lorenzo-amprino/Market-Data-Service/issues
 
 The census job runs asynchronously on Sundays at 06:00 UTC by default. Override `market-data.firds.cron` with a Spring cron expression or `-` to disable. Canonical reads never trigger it.
 
+On-demand acquisition verifies the submitted Provider Identifier independently of Discovery Search. Verified Financial Instrument evidence can yield a canonical instrument without a Listing; creating a Listing also requires evidence identifying the same ISIN, Venue, Listing Symbol, currency, and lifecycle status on the trading line. Acquisition does not infer a Primary Listing, replace conflicting canonical facts, or enroll either subject for maintenance.
+
 ## Original policy (superseded for FIRDS coverage)
 
 **Revised by decisions #43 and #46.** The weekly FIRDS category C census and verified on-demand acquisition grow the catalog independently of maintenance. New FIRDS admissions enroll the Financial Instrument for reference data. Outside FIRDS, use the Financial Instrument PUT. Acquisition leaves existing membership unchanged. Only the individual Listing PUT enrolls prices. See [Listing price maintenance](0015a-listing-price-maintenance.md).

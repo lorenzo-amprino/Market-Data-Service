@@ -123,5 +123,5 @@ An explicit best-effort search against qualified, enabled Data Providers for can
 _Avoid_: Search, lookup, canonical search
 
 **Instrument Discovery Request**:
-A request to acquire a Financial Instrument or Listing that is not yet known by the Market Data Service.
+An asynchronous request to verify and acquire a Financial Instrument or Listing from a qualified Data Provider by Provider Identifier. It can reuse existing canonical records and does not change Universe membership.
 _Avoid_: Search, lookup, global catalog import

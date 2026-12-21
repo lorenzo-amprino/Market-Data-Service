@@ -52,6 +52,15 @@ _Avoid_: Settled quote, official quote
 The freshest available Observed Price for a Listing. It may be Provisional during an active trading day or Final when no newer provisional price is available.
 _Avoid_: Real-time price, live quote
 
+**Current Price**:
+Two independent price facts for one Listing: Delayed Trade and Final close. Neither fact substitutes for the other. The Financial Instrument read returns a collection of Listing results without selecting a Listing.
+
+**Delayed Trade**:
+The latest eligible, non-cancelled execution observable for a Listing in its most recently started Market Calendar session. The execution timestamp determines recency, independent of retrieval time.
+
+**Final close**:
+The unadjusted close of a Final Observed Price for a completed session. A prior Final stays usable until a newer Final is expected by the Listing's Market Calendar.
+
 **Primary Listing**:
 A Listing explicitly designated as primary by the issuer, the Venue or a qualified reference source with verifiable origin. A Financial Instrument may have at most one recorded Primary Listing. Consumers choose the Listing for Latest Price and history explicitly, even when only one Listing exists or is maintained.
 Conflicting current attestations leave no recorded Primary Listing. Replacement and revocation require documented effectiveness.
@@ -128,5 +137,5 @@ An explicit best-effort search against qualified, enabled Data Providers for can
 _Avoid_: Search, lookup, canonical search
 
 **Instrument Discovery Request**:
-A request to acquire a Financial Instrument or Listing that is not yet known by the Market Data Service.
+An asynchronous request to verify and acquire a Financial Instrument or Listing from a qualified Data Provider by Provider Identifier. It can reuse existing canonical records and does not change Universe membership.
 _Avoid_: Search, lookup, global catalog import

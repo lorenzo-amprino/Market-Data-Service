@@ -486,7 +486,7 @@ Esempio risposta:
 
 ## Instrument Discovery Request
 
-Richiede l'acquisizione asincrona di un candidato trovato tramite Discovery Search o indicato esplicitamente da admin, utente o servizio di portafoglio. Se il Data Provider conferma il candidato, il servizio crea Financial Instrument e Listing. Se `add_to_universe=true`, li aggiunge alla Universe e avvia ingestion/backfill predefiniti; se `add_to_universe=false`, crea solo i record canonici/reference minimi e non abilita mantenimento automatico o backfill, salvo richiesta esplicita separata.
+Richiede l'acquisizione asincrona tramite un Provider Identifier, selezionato con Discovery Search o fornito direttamente. Un Data Provider qualificato deve verificare il Financial Instrument e, separatamente, l'eventuale Listing. Il servizio può acquisire il Financial Instrument anche senza una Listing verificata. L'acquisizione non modifica la Universe e non avvia il backfill.
 
 ```http
 POST /instrument-discovery-requests
@@ -497,10 +497,11 @@ Esempio richiesta:
 ```json
 {
   "provider": "yahoo",
-  "provider_identifier": "VWCE.DE",
-  "add_to_universe": true
+  "provider_identifier": "VWCE.DE"
 }
 ```
+
+Il POST restituisce `202 Accepted` con `request_id` e stato `pending`. Il GET `/instrument-discovery-requests/{request_id}` restituisce stato, esito ed eventuale motivo del fallimento. Per il contratto completo, vedere [API design](003_api_design.md#create-instrument-discovery-request).
 
 ---
 
@@ -614,7 +615,7 @@ Il servizio non garantisce atomicità globale degli aggiornamenti sull'intera Un
 
 La Universe è l'insieme di Financial Instruments e Listings che il servizio mantiene tramite ingestion jobs. Il database può contenere strumenti finanziari fuori dalla Universe; in questo caso i dati possono esistere ma non sono mantenuti automaticamente.
 
-In v1 il servizio non importa un catalogo globale di tutti gli strumenti investibili. La Universe nasce da una seed list configurabile e cresce tramite richieste esplicite admin, portfolio-driven o user-initiated. La Discovery Search può aiutare a trovare candidati sui Data Provider, mentre l'Instrument Discovery Request acquisisce e avvia ingestion/backfill per i candidati selezionati.
+In v1 il servizio non importa un catalogo globale di tutti gli strumenti investibili. La Discovery Search può trovare candidati presso Data Provider qualificati. L'Instrument Discovery Request verifica e acquisisce le identità senza modificare la Universe; per gli strumenti acquisiti fuori da FIRDS e per le singole Listing, i PUT di membership controllano separatamente il mantenimento.
 
 L'appartenenza alla Universe esiste sia a livello Financial Instrument sia a livello Listing:
 

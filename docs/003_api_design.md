@@ -10,7 +10,7 @@ This document describes the v1 internal HTTP API design for Market Data Service.
 - Natural identifiers such as ISIN, venue code plus symbol, and provider identifiers are resolved through lookup endpoints.
 - Canonical read APIs serve local database data and do not call external Data Providers synchronously.
 - Explicit Discovery Search endpoints may call Data Providers synchronously and return best-effort candidates.
-- Acquisition/backfill happens through asynchronous Instrument Discovery Requests.
+- Instrument Discovery Requests verify and acquire canonical identities asynchronously. Maintenance is controlled separately.
 - Missing resources return `404`; unavailable data for existing resources returns `200` with explicit Data Availability.
 - Consumers must supply a Listing UUID for Latest Price and history. The service never chooses a Listing or aggregates series, even for a single or sole maintained Listing.
 - Prices are daily observed prices in the Listing currency.
@@ -158,15 +158,14 @@ Response:
 POST /instrument-discovery-requests
 ```
 
-Creates an asynchronous acquisition request for a selected Discovery Search candidate or directly supplied provider identifier.
+Queues verified acquisition for a selected Discovery Search candidate or directly supplied Provider Identifier. Submit the candidate object itself or just its `provider` and `provider_identifier`; the worker uses only these two values and verifies the evidence independently. `add_to_universe` is rejected with `400 invalid_request`. Use the separate Universe membership PUTs for maintenance. Acquisition never changes existing membership or starts a backfill.
 
 Request:
 
 ```json
 {
   "provider": "yahoo",
-  "provider_identifier": "VWCE.DE",
-  "add_to_universe": true
+  "provider_identifier": "VWCE.DE"
 }
 ```
 
@@ -179,7 +178,7 @@ Response: `202 Accepted`
 }
 ```
 
-If `add_to_universe=true`, successful acquisition adds the created instrument/listing to the Universe and starts bounded ingestion/backfill. If `add_to_universe=false`, acquisition creates only canonical/reference records unless a separate explicit backfill request is introduced.
+**Qualification gate:** No real channel is qualified or enabled for acquisition. Before implementing `QualifiedAcquisitionProvider`, document permission for automated retrieval and retention of the verified facts, repeatable access and measured limits, and evidence linking the exact Provider Identifier to the Financial Instrument and, where applicable, the trading line. Require an enabled Data Provider record and explicit `acquisitionEnabled()` opt-in independently of Discovery Search and general ingestion. The adapter supplies a durable evidence reference and bounds its lookup time below the five-minute worker lease. The example uses an illustrative provider code.
 
 ### Get Instrument Discovery Request
 
@@ -187,7 +186,7 @@ If `add_to_universe=true`, successful acquisition adds the created instrument/li
 GET /instrument-discovery-requests/{request_id}
 ```
 
-Returns the current state and result of an asynchronous acquisition request.
+Returns `pending`, `running`, `completed`, or `failed`, with `404 request_not_found` for an unknown request ID. `result` is present only on completion. `listing_id` can be null when a Financial Instrument was verified but no Listing could be resolved; a Listing-scoped Provider Identifier is not bound in that case. `completed_at` is set for both terminal states. A failed request has a `failure_reason` of `provider_unavailable`, `unverified_identity`, `identity_conflict`, or `acquisition_failed`. Clients can submit a new request to retry. Consistent verified evidence reuses the existing canonical IDs, including for previously admitted FIRDS funds. Acquisition does not assign or change any FIRDS classification.
 
 Response:
 
@@ -378,6 +377,50 @@ Response:
 ```
 
 Missing instrument returns `404` with `instrument_not_found`.
+
+### Get current prices
+
+```http
+GET /listings/{listingId}/prices/current
+GET /instruments/{instrumentId}/prices/current?listing_id={listingId}
+```
+
+The Listing route returns one result. The Financial Instrument route returns an unpaged `{ "items": [...] }` ordered by `venue_code`, `symbol`, then `listing_id`. Omit `listing_id` to get all canonical Listings, including ones without usable data. A filter must identify a Listing of the requested Financial Instrument and keeps the collection shape. A known Financial Instrument without Listings returns `200` with empty `items`. An unknown Financial Instrument, an unknown Listing, or a filter belonging to another Financial Instrument returns `404`.
+
+Each result identifies the Listing and its trading currency and has two independent blocks:
+
+```json
+{
+  "instrument_id": "11111111-1111-1111-1111-111111111111",
+  "listing_id": "22222222-2222-2222-2222-222222222222",
+  "venue_code": "XETR",
+  "symbol": "VWCE",
+  "currency": "EUR",
+  "delayed_trade": {
+    "data_availability": "unavailable",
+    "data_availability_reason": "not_maintained",
+    "price": null,
+    "session_date": null,
+    "data_provider": null,
+    "retrieved_at": null,
+    "executed_at": null
+  },
+  "final_close": {
+    "data_availability": "available",
+    "data_availability_reason": null,
+    "price": 8.18,
+    "session_date": "2026-06-01",
+    "data_provider": "example",
+    "retrieved_at": "2026-06-01T18:10:00Z"
+  }
+}
+```
+
+Session dates come from the Listing's Market Calendar; timestamps are offset-bearing ISO 8601. The latest valid Delayed Trade is selected by execution time from the most recent session that has opened. It stays current across closures and holidays. At the next opening, the previous session's executions stop qualifying. Cancelling an execution exposes the next-most-recent valid execution for that session, if any; a correction replaces the original execution's values.
+
+Final close uses the latest eligible unadjusted Final daily bar for a completed session. An earlier close stays available until the next publication deadline, then becomes `stale` with null price unless a newer Final is present. Provisional observations, adjusted history, other Listings and the other current-price block never fill a gap.
+
+Known Listings always return both blocks. If a usable value exists, a failed refresh does not hide it. Otherwise `data_availability_reason` is `market_calendar_unavailable` when the required session cannot be verified, `not_maintained` when the fact is not maintained, `provider_unavailable` after a recorded ingestion failure, `no_trade_observed_for_session` when no valid execution was observed for that session, or `no_final_price` when the required Final is absent. `no_trade_observed_for_session` does not mean that no trading occurred. See the [current-price resolution](https://github.com/lorenzo-amprino/Market-Data-Service/issues/53#issuecomment-7891458008) and [ADR 0014](adr/0014-use-market-calendars-for-price-freshness.md).
 
 ### Get latest Listing price
 
@@ -598,9 +641,9 @@ Missing subject returns `404` with `instrument_not_found` or `listing_not_found`
 - `200 OK`: successful synchronous read, including empty search results or unavailable data for an existing resource.
 - `202 Accepted`: asynchronous Instrument Discovery Request created.
 - `400 Bad Request`: invalid query parameters or malformed request body.
-- `404 Not Found`: addressed canonical resource or exact lookup target does not exist locally.
+- `404 Not Found`: addressed resource (including an Instrument Discovery Request) or exact lookup target does not exist locally.
 - `409 Conflict`: exact lookup is ambiguous.
-- `429 Too Many Requests`: Discovery Search or acquisition request is rate-limited.
+- `429 Too Many Requests`: Discovery Search is rate-limited.
 - `503 Service Unavailable`: Discovery Search is disabled or provider discovery is temporarily unavailable.
 
 ## V1 exclusions

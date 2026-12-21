@@ -12,7 +12,7 @@ This document describes the v1 internal HTTP API design for Market Data Service.
 - Explicit Discovery Search endpoints may call Data Providers synchronously and return best-effort candidates.
 - Acquisition/backfill happens through asynchronous Instrument Discovery Requests.
 - Missing resources return `404`; unavailable data for existing resources returns `200` with explicit Data Availability.
-- Instrument-level price endpoints use the Preferred Listing.
+- Consumers must supply a Listing UUID for Latest Price and history. The service never chooses a Listing or aggregates series, even for a single or sole maintained Listing.
 - Prices are daily observed prices in the Listing currency.
 - FX conversion, realtime quotes, intraday bars, and fixed-income analytics are outside v1.
 
@@ -63,6 +63,8 @@ Generic collection endpoints use cursor pagination with `limit` and `cursor`. Th
 
 Time-series endpoints use explicit date ranges with `from` and `to` query parameters and return records ordered by date ascending by default. A `limit` parameter may be added to protect large responses, but date range filtering is the primary control.
 
+Catalog Listing collections sort by `venue_code`, then `symbol`, ascending. `primary` is true only for an explicitly recorded designation from the issuer, Venue or a qualified source with verifiable origin. At most one Listing per Financial Instrument can be marked. Without a recorded designation, every Listing returns `primary: false`.
+
 ## Endpoints
 
 ### Local instrument search
@@ -92,7 +94,7 @@ Response:
           "symbol": "VWCE",
           "currency": "EUR",
           "status": "active",
-          "preferred": true
+          "primary": true
         }
       ]
     }
@@ -304,12 +306,12 @@ Response:
     "symbol": "ENEL",
     "currency": "EUR",
     "status": "active",
-    "preferred": true
+    "primary": true
   }
 }
 ```
 
-For `isin` lookup, `listing` is `null` unless a future parameter asks for a Preferred Listing. For `venue_code + symbol` lookup, `listing` is the matched Listing. For `provider + provider_identifier` lookup, `listing` is populated only when the provider identifier maps to a Listing.
+For `isin` lookup, `listing` is `null`. For `venue_code + symbol` lookup, `listing` is the matched Listing. For `provider + provider_identifier` lookup, `listing` is populated only when the provider identifier maps to a Listing.
 
 Ambiguous lookup returns `409 Conflict` with `lookup_ambiguous`. Lookup miss returns `404` because no canonical local resource matches the exact identifier.
 
@@ -374,7 +376,7 @@ Response:
       "symbol": "VWCE",
       "currency": "EUR",
       "status": "active",
-      "preferred": true,
+      "primary": true,
       "data_availability": "available",
       "data_availability_reason": null
     }
@@ -430,59 +432,13 @@ Unavailable-data response for an existing Listing:
 
 `price` is always the unadjusted close. `adjusted_close` is optional and does not replace the unadjusted Observed Price. Missing Listing returns `404` with `listing_not_found`.
 
-### Get latest Financial Instrument price
-
-```http
-GET /instruments/{instrument_id}/prices/latest?status={status}
-```
-
-Convenience endpoint that uses the Financial Instrument's Preferred Listing and returns which Listing was used. By default, the endpoint may return a provisional or final price. If `status=final`, it returns the latest final price only.
-
-Available response:
-
-```json
-{
-  "instrument_id": "uuid",
-  "listing_id": "uuid",
-  "date": "2026-06-01",
-  "price": 8.18,
-  "price_kind": "close",
-  "open": 8.10,
-  "high": 8.20,
-  "low": 8.05,
-  "close": 8.18,
-  "adjusted_close": 8.12,
-  "volume": 1200000,
-  "currency": "EUR",
-  "status": "final",
-  "data_availability": "available",
-  "data_availability_reason": null,
-  "data_provider": "yahoo",
-  "retrieved_at": "2026-06-01T18:10:00Z"
-}
-```
-
-Unavailable-data response when no Preferred Listing exists:
-
-```json
-{
-  "instrument_id": "uuid",
-  "listing_id": null,
-  "price": null,
-  "data_availability": "unavailable",
-  "data_availability_reason": "no_preferred_listing"
-}
-```
-
-Missing instrument returns `404` with `instrument_not_found`.
-
 ### Get Listing price history
 
 ```http
-GET /listings/{listing_id}/prices/history?from={date}&to={date}&status={status}&limit={limit}
+GET /listings/{listing_id}/prices?from={date}&to={date}&interval=daily
 ```
 
-Returns daily Observed Prices for a Listing ordered by date ascending. `from` and `to` are optional; when both are omitted, v1 defaults to the latest 12 months to protect response size. Consumers should pass an explicit date range when they need longer history. `status=final` filters out provisional prices.
+Returns daily Observed Prices for a Listing ordered by date ascending. `from` and `to` are required and inclusive. The optional `interval` accepts `daily`.
 
 Response:
 
@@ -512,41 +468,38 @@ Response:
 
 If the Listing exists but no prices are available for the requested range, the endpoint returns `200` with an empty `items` array and explicit Data Availability. Missing Listing returns `404` with `listing_not_found`.
 
-### Get Financial Instrument price history
+### Get Adjusted Daily History
 
 ```http
-GET /instruments/{instrument_id}/prices/history?from={date}&to={date}&status={status}&limit={limit}
+GET /listings/{listing_id}/prices/adjusted?from=2026-06-01&to=2026-06-03
 ```
 
-Convenience endpoint that uses the Financial Instrument's Preferred Listing and returns daily Observed Prices ordered by date ascending. Date range defaults are the same as the Listing price history endpoint.
+Both dates are required, inclusive Venue session dates. Only `interval=daily` is supported (default). Reversed ranges and unsupported intervals return `400`. A missing Listing returns `404 listing_not_found`. A known Listing with no adjusted rows in range returns `200`, `items: []`, `data_availability: unavailable` and `data_availability_reason: no_adjusted_price_history`.
 
-Response:
+Example with a synthetic source. Supported OHLC bases are `splits`, `distributions` and `splits_and_distributions`. Volume can use any of these conventions or `unadjusted`.
 
 ```json
 {
-  "instrument_id": "uuid",
-  "listing_id": "uuid",
+  "listing_id": "22222222-2222-2222-2222-222222222222",
+  "instrument_id": "11111111-1111-1111-1111-111111111111",
   "currency": "EUR",
   "data_availability": "available",
   "data_availability_reason": null,
-  "items": [
-    {
-      "date": "2026-06-01",
-      "open": 8.10,
-      "high": 8.20,
-      "low": 8.05,
-      "close": 8.18,
-      "adjusted_close": 8.12,
-      "volume": 1200000,
-      "status": "final",
-      "data_provider": "yahoo",
-      "retrieved_at": "2026-06-01T18:10:00Z"
-    }
-  ]
+  "items": [{
+    "date": "2026-06-03",
+    "open": 4.10, "high": 4.20, "low": 4.00, "close": 4.15,
+    "volume": 240,
+    "ohlc_adjustment_basis": "splits",
+    "volume_treatment": "unadjusted",
+    "methodology": "Backward split adjustment",
+    "venue_differences": "Excludes closing auction",
+    "data_provider": "fixture",
+    "retrieved_at": "2026-06-04T00:10:00Z"
+  }]
 }
 ```
 
-If no Preferred Listing exists, the endpoint returns `200` with `items: []`, `listing_id: null`, `data_availability: "unavailable"`, and `data_availability_reason: "no_preferred_listing"`. Missing instrument returns `404` with `instrument_not_found`.
+Items are ordered by date ascending. Availability indicates at least one bar in range; gaps remain gaps. Volume treatment is independent of OHLC adjustment. `venue_differences` records known differences; null makes no claim of official Venue equivalence. Neither series supplies missing dates for the other. The optional `adjusted_close` on Observed Prices remains independent. Latest Price and Final close never use this series.
 
 ### Get Financial Instrument dividends
 

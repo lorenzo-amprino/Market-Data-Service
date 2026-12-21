@@ -38,21 +38,24 @@ class JdbcFinancialInstrumentCatalogRepository implements FinancialInstrumentCat
     }
 
     @Override
-    public List<FinancialInstrumentSummary> search(String query, int limit) {
+    public List<FinancialInstrumentSummary> search(String query, int limit, String type, String cfiGroup) {
         assertJdbcTemplateAvailable();
         String pattern = "%" + query.toLowerCase() + "%";
         List<FinancialInstrumentRow> instrumentRows = jdbcTemplate.query("""
-                select distinct fi.id, fi.name, fi.instrument_type, fi.isin, fi.status, fi.data_availability
+                select distinct fi.id, fi.name, fi.instrument_type, fi.cfi_group, fi.isin, fi.status, fi.data_availability
                 from financial_instrument fi
                 left join listing l on l.financial_instrument_id = fi.id
-                where lower(fi.name) like ?
+                where (lower(fi.name) like ?
                    or lower(coalesce(fi.isin, '')) like ?
                    or lower(coalesce(fi.issuer, '')) like ?
                    or lower(coalesce(l.symbol, '')) like ?
-                   or lower(coalesce(l.venue_code, '')) like ?
+                   or lower(coalesce(l.venue_code, '')) like ?)
+                  and (?::text is null or fi.instrument_type = ?)
+                  and (?::text is null or fi.cfi_group = ?)
                 order by fi.name asc, fi.id asc
                 limit ?
-                """, this::mapInstrumentRow, pattern, pattern, pattern, pattern, pattern, limit);
+                """, this::mapInstrumentRow, pattern, pattern, pattern, pattern, pattern,
+                type, type, cfiGroup, cfiGroup, limit);
 
         if (instrumentRows.isEmpty()) {
             return List.of();
@@ -65,6 +68,7 @@ class JdbcFinancialInstrumentCatalogRepository implements FinancialInstrumentCat
                         row.instrumentId(),
                         row.name(),
                         row.instrumentType(),
+                        row.cfiGroup(),
                         row.isin(),
                         row.status(),
                         row.dataAvailability(),
@@ -76,7 +80,7 @@ class JdbcFinancialInstrumentCatalogRepository implements FinancialInstrumentCat
     public Optional<FinancialInstrumentDetail> findById(UUID instrumentId) {
         assertJdbcTemplateAvailable();
         return jdbcTemplate.query("""
-                select fi.id, fi.name, fi.instrument_type, fi.isin, fi.issuer, fi.issuer_country, fi.status,
+                select fi.id, fi.name, fi.instrument_type, fi.cfi_group, fi.isin, fi.issuer, fi.issuer_country, fi.status,
                        fi.data_availability, fi.data_availability_reason,
                        em.fund_manager, em.domicile_country, em.ter, em.replication,
                        em.distribution_policy, em.benchmark, em.index_provider,
@@ -93,6 +97,7 @@ class JdbcFinancialInstrumentCatalogRepository implements FinancialInstrumentCat
                         rs.getObject("id", UUID.class),
                         rs.getString("name"),
                         rs.getString("instrument_type"),
+                        rs.getString("cfi_group"),
                         rs.getString("isin"),
                         rs.getString("issuer"),
                         rs.getString("issuer_country"),
@@ -145,7 +150,7 @@ class JdbcFinancialInstrumentCatalogRepository implements FinancialInstrumentCat
     public Optional<FinancialInstrumentLookup> findByIsin(String isin) {
         assertJdbcTemplateAvailable();
         return jdbcTemplate.query("""
-                select id, name, instrument_type, isin, status, data_availability
+                select id, name, instrument_type, cfi_group, isin, status, data_availability
                 from financial_instrument
                 where isin = ?
                 """, (rs, rowNum) -> new FinancialInstrumentLookup(
@@ -160,7 +165,7 @@ class JdbcFinancialInstrumentCatalogRepository implements FinancialInstrumentCat
     public Optional<FinancialInstrumentLookup> findByVenueCodeAndSymbol(String venueCode, String symbol) {
         assertJdbcTemplateAvailable();
         return jdbcTemplate.query("""
-                select fi.id, fi.name, fi.instrument_type, fi.isin, fi.status, fi.data_availability,
+                select fi.id, fi.name, fi.instrument_type, fi.cfi_group, fi.isin, fi.status, fi.data_availability,
                        l.id as listing_id, l.venue_code, l.symbol, l.currency_code, l.status as listing_status, l.preferred
                 from listing l
                 join financial_instrument fi on fi.id = l.financial_instrument_id
@@ -177,7 +182,7 @@ class JdbcFinancialInstrumentCatalogRepository implements FinancialInstrumentCat
     public Optional<FinancialInstrumentLookup> findByProviderIdentifier(String providerCode, String providerIdentifier) {
         assertJdbcTemplateAvailable();
         return jdbcTemplate.query("""
-                select fi.id, fi.name, fi.instrument_type, fi.isin, fi.status, fi.data_availability,
+                select fi.id, fi.name, fi.instrument_type, fi.cfi_group, fi.isin, fi.status, fi.data_availability,
                        l.id as listing_id, l.venue_code, l.symbol, l.currency_code, l.status as listing_status, l.preferred
                 from provider_identifier pi
                 left join listing l on l.id = pi.listing_id
@@ -202,6 +207,7 @@ class JdbcFinancialInstrumentCatalogRepository implements FinancialInstrumentCat
                 rs.getObject("id", UUID.class),
                 rs.getString("name"),
                 rs.getString("instrument_type"),
+                rs.getString("cfi_group"),
                 rs.getString("isin"),
                 rs.getString("status"),
                 rs.getString("data_availability"));
@@ -248,6 +254,7 @@ class JdbcFinancialInstrumentCatalogRepository implements FinancialInstrumentCat
                 rs.getObject("id", UUID.class),
                 rs.getString("name"),
                 rs.getString("instrument_type"),
+                rs.getString("cfi_group"),
                 rs.getString("isin"),
                 rs.getString("status"),
                 rs.getString("data_availability"),
@@ -301,6 +308,7 @@ class JdbcFinancialInstrumentCatalogRepository implements FinancialInstrumentCat
             UUID instrumentId,
             String name,
             String instrumentType,
+            String cfiGroup,
             String isin,
             String status,
             String dataAvailability) {

@@ -24,6 +24,7 @@ class InstrumentErrorHandler {
     @ExceptionHandler({
             MissingServletRequestParameterException.class,
             MethodArgumentTypeMismatchException.class,
+            FinancialInstrumentCatalogController.InvalidSearchFilterException.class,
             FinancialInstrumentCatalogController.InvalidLookupRequestException.class
     })
     ResponseEntity<ErrorResponse> invalidRequest() {

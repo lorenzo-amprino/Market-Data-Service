@@ -4,6 +4,8 @@ Per [decision #46](https://github.com/lorenzo-amprino/Market-Data-Service/issues
 
 The census job runs asynchronously on Sundays at 06:00 UTC by default. Override `market-data.firds.cron` with a Spring cron expression or `-` to disable. Canonical reads never trigger it.
 
+A complete release can admit a Financial Instrument without a Listing when it establishes the ISIN, name and [classification](0019-classify-instruments-from-coherent-firds-fulls.md). New FIRDS admissions enroll the Financial Instrument for reference-data maintenance. Reconciling an existing instrument preserves its membership.
+
 On-demand acquisition verifies the submitted Provider Identifier independently of Discovery Search. Verified Financial Instrument evidence can yield a canonical instrument without a Listing; creating a Listing also requires evidence identifying the same ISIN, Venue, Listing Symbol, currency, and lifecycle status on the trading line. Acquisition does not infer a Primary Listing, replace conflicting canonical facts, or enroll either subject for maintenance.
 
 ## Original policy (superseded for FIRDS coverage)

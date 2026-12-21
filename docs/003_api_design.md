@@ -70,10 +70,14 @@ Catalog Listing collections sort by `venue_code`, then `symbol`, ascending. `pri
 ### Local instrument search
 
 ```http
-GET /instruments/search?q={query}&limit={limit}&cursor={cursor}
+GET /instruments/search?q={query}&instrument_type={type}&cfi_group={group}&limit={limit}&cursor={cursor}
 ```
 
 Searches only canonical local database records. This endpoint does not call external Data Providers synchronously. If no local matches are found, the endpoint returns `200` with an empty `items` array.
+
+`q` is required. Optional `instrument_type` (`stock`, `bond`, `etf`, `collective_investment_vehicle`) and `cfi_group` (`CE`, `CI`, `CB`, `CH`, `CS`, `CF`, `CP`, `CM`) each accept one exact value. Invalid or repeated filters return `400`. Apply both filters with `q` before limiting. Group filters exclude nulls. Valid combinations such as `etf` and `CB` return `200` with no matches.
+
+Search, lookup and detail expose `cfi_group: null` without a verified group, including for ETFs acquired outside FIRDS. An instrument can have an empty `listings` array.
 
 Response:
 
@@ -84,6 +88,7 @@ Response:
       "instrument_id": "uuid",
       "name": "Vanguard FTSE All-World UCITS ETF",
       "instrument_type": "etf",
+      "cfi_group": "CE",
       "isin": "IE00BK5BQT80",
       "status": "active",
       "data_availability": "available",
@@ -277,6 +282,7 @@ Response:
     "instrument_id": "uuid",
     "name": "Enel Spa",
     "instrument_type": "stock",
+    "cfi_group": null,
     "isin": "IT0003128367",
     "status": "active",
     "data_availability": "available"
@@ -313,6 +319,7 @@ Response:
   "instrument_id": "uuid",
   "name": "Vanguard FTSE All-World UCITS ETF",
   "instrument_type": "etf",
+  "cfi_group": "CE",
   "isin": "IE00BK5BQT80",
   "issuer": null,
   "issuer_country": null,
@@ -331,7 +338,7 @@ Response:
 }
 ```
 
-`metadata` is polymorphic by `instrument_type`; unavailable metadata fields may be null. Missing instrument returns `404` with `instrument_not_found`.
+`metadata` is polymorphic by `instrument_type`; unavailable metadata fields may be null. ETFs retain ETF metadata regardless of group. `collective_investment_vehicle` returns `metadata: {}`. Missing instrument returns `404` with `instrument_not_found`.
 
 ### List Financial Instrument Listings
 

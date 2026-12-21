@@ -16,7 +16,7 @@ This document describes the v1 PostgreSQL schema design for Market Data Service.
 - Ingestion consistency is per Financial Instrument aggregate or Listing price series aggregate.
 - Universe membership is distinct from Data Availability.
 - A normalized fact has one winning Data Provider.
-- Default backfills are bounded.
+- Financial Instrument `universe_member` governs reference data. Listing `universe_member` independently enables qualified price maintenance. V9 indexes enrolled Listing IDs (`listing_enrolled_id_idx`); jobs recheck membership before opening each window.
 
 ## FIRDS census (V8)
 
@@ -359,9 +359,9 @@ create table bond_metadata (
 
 The `financial_instrument_id` should reference an instrument with `instrument_type = 'bond'`; this is enforced by application logic in v1 rather than a database trigger. `bond_type` and `coupon_frequency` remain nullable text fields in v1 because provider classifications vary and several categories can overlap.
 
-### `backfill_request`
+### `backfill_request` (legacy)
 
-Tracks bounded asynchronous default backfills created when a Financial Instrument or Listing enters the Universe. Financial Instrument backfills cover metadata, Dividends, and Corporate Actions; Listing backfills cover Observed Prices. `allow_partial_history=true` records that ingestion should store shorter provider histories when that is all the Data Provider can supply.
+V7 remains applied. No current workflow creates, resumes, converts or deletes these five-year or event requests. Jobs derive eligibility from current Listing membership and recover missing history without a fixed years limit.
 
 ```sql
 create table backfill_request (
@@ -387,7 +387,7 @@ create table backfill_request (
 );
 ```
 
-Pending/running backfills are unique per subject and data type so repeated membership updates do not enqueue duplicate work.
+Legacy pending/running rows remain unique per subject and data type.
 
 ### `instrument_discovery_request`
 

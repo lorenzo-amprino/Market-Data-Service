@@ -9,6 +9,5 @@ public record UniverseMembership(
         boolean universeMember,
         String dataAvailability,
         String dataAvailabilityReason,
-        List<String> maintenanceDataTypes,
-        List<BackfillRequest> backfills) {
+        List<String> maintenanceDataTypes) {
 }

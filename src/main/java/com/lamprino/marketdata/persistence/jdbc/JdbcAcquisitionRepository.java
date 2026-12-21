@@ -86,11 +86,13 @@ class JdbcAcquisitionRepository implements AcquisitionRepository {
     }
 
     private UUID instrument(AcquisitionEvidence evidence) {
-        db.sql("""
-                insert into financial_instrument(id, isin, name, instrument_type, status, data_availability,
-                                                 created_at, updated_at)
-                values (gen_random_uuid(), ?, ?, ?, ?, 'available', now(), now()) on conflict do nothing
-                """).params(evidence.isin(), evidence.name(), evidence.instrumentType(), evidence.status()).update();
+        if (!evidence.requiresExistingClassification()) {
+            db.sql("""
+                    insert into financial_instrument(id, isin, name, instrument_type, status, data_availability,
+                                                     created_at, updated_at)
+                    values (gen_random_uuid(), ?, ?, ?, ?, 'available', now(), now()) on conflict do nothing
+                    """).params(evidence.isin(), evidence.name(), evidence.instrumentType(), evidence.status()).update();
+        }
         return db.sql("select id from financial_instrument where isin = ? and instrument_type = ? for update")
                 .params(evidence.isin(), evidence.instrumentType()).query(UUID.class).optional()
                 .orElseThrow(IdentityConflictException::new);

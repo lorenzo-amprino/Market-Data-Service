@@ -6,6 +6,9 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -26,6 +29,9 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.lamprino.marketdata.application.discovery.AcquisitionWorker;
 import com.lamprino.marketdata.application.discovery.QualifiedAcquisitionProvider;
+import com.lamprino.marketdata.domain.firds.FirdsCensus;
+import com.lamprino.marketdata.domain.firds.FirdsFull;
+import com.lamprino.marketdata.domain.firds.FirdsReport;
 import com.lamprino.marketdata.domain.model.AcquisitionEvidence;
 import com.lamprino.marketdata.domain.model.AcquisitionEvidence.Line;
 import com.lamprino.marketdata.domain.repository.UniverseMembershipRepository;
@@ -44,11 +50,12 @@ class AcquisitionIT {
     @Autowired JdbcTemplate db;
     @Autowired AcquisitionWorker worker;
     @Autowired UniverseMembershipRepository memberships;
+    @Autowired FirdsCensus census;
     @MockitoBean QualifiedAcquisitionProvider fixture;
 
     @BeforeEach
     void setup() {
-        db.execute("truncate instrument_discovery_request, financial_instrument, venue, data_provider cascade");
+        db.execute("truncate instrument_discovery_request, financial_instrument, venue, data_provider, firds_full cascade");
         db.update("insert into data_provider values ('fixture', 'Fixture', true, now(), now())");
         db.update("insert into venue values ('XETR','Xetra','DE','Europe/Berlin','XETR', now(), now())");
         when(fixture.providerCode()).thenReturn("fixture");
@@ -191,6 +198,32 @@ class AcquisitionIT {
 
         assertThat(status(request).path("failure_reason").asText()).isEqualTo("provider_unavailable");
         verify(fixture, never()).verify("VWCE.DE");
+    }
+
+    @Test
+    void attachesVerifiedListingToExistingFirdsClassifiedFund() {
+        String isin = "HK0405033157";
+        var full = new FirdsFull(LocalDate.parse("2026-12-19"), List.of("fixture.zip"));
+        census.publish(new FirdsCensus.Snapshot(full, Instant.parse("2026-12-20T01:00:00Z")),
+                sink -> sink.accept(new FirdsReport(isin, "Yuexiu", "CBCIXS", "XETR", "XETR")));
+        var original = http.getForObject("/instruments/lookup?isin=" + isin, JsonNode.class);
+        assertThat(original.at("/instrument/cfi_group").asText()).isEqualTo("CB");
+        UUID instrument = UUID.fromString(original.path("instrument_id").asText());
+        when(fixture.verify("YUE.DE")).thenReturn(new AcquisitionEvidence("YUE.DE", isin, "Yuexiu",
+                "collective_investment_vehicle", "active", AcquisitionEvidence.Target.LISTING,
+                new Line(isin, "XETR", "YUE", "EUR", "active"), "fixture:yue"));
+
+        var request = submit(Map.of("provider", "fixture", "provider_identifier", "YUE.DE"));
+        worker.processNext();
+
+        var result = status(request).path("result");
+        assertThat(result.path("instrument_id").asText()).isEqualTo(instrument.toString());
+        var lookup = http.getForObject("/instruments/lookup?provider=fixture&provider_identifier=YUE.DE", JsonNode.class);
+        assertThat(lookup.at("/instrument/cfi_group").asText()).isEqualTo("CB");
+        assertThat(lookup.at("/listing/listing_id")).isEqualTo(result.path("listing_id"));
+        assertThat(memberships.findFinancialInstrumentMembership(instrument).orElseThrow().universeMember()).isTrue();
+        UUID listing = UUID.fromString(result.path("listing_id").asText());
+        assertThat(memberships.findListingMembership(listing).orElseThrow().universeMember()).isFalse();
     }
 
     private JsonNode submit(Map<String, ?> body) {

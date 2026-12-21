@@ -4,7 +4,8 @@ import java.util.Set;
 
 public record AcquisitionEvidence(String identifier, String isin, String name, String instrumentType,
                                   String status, Target target, Line line, String reference) {
-    private static final Set<String> INSTRUMENT_TYPES = Set.of("stock", "etf", "bond");
+    private static final String FIRDS_CLASSIFIED_FUND = "collective_investment_vehicle";
+    private static final Set<String> INSTRUMENT_TYPES = Set.of("stock", "etf", "bond", FIRDS_CLASSIFIED_FUND);
     private static final Set<String> INSTRUMENT_STATUSES = Set.of("active", "inactive", "matured", "merged");
     private static final Set<String> LISTING_STATUSES = Set.of("active", "suspended", "delisted");
 
@@ -19,6 +20,10 @@ public record AcquisitionEvidence(String identifier, String isin, String name, S
 
     public Line verifiedLine() {
         return line != null && line.isVerifiedFor(isin) ? line : null;
+    }
+
+    public boolean requiresExistingClassification() {
+        return FIRDS_CLASSIFIED_FUND.equals(instrumentType);
     }
 
     public enum Target { INSTRUMENT, LISTING }

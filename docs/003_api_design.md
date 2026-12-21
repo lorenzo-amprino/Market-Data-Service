@@ -184,7 +184,7 @@ Response: `202 Accepted`
 GET /instrument-discovery-requests/{request_id}
 ```
 
-Returns `pending`, `running`, `completed`, or `failed`, with `404 request_not_found` for an unknown request ID. `result` is present only on completion. `listing_id` can be null when a Financial Instrument was verified but no Listing could be resolved; a Listing-scoped Provider Identifier is not bound in that case. `completed_at` is set for both terminal states. A failed request has a `failure_reason` of `provider_unavailable`, `unverified_identity`, `identity_conflict`, or `acquisition_failed`. Clients can submit a new request to retry. Consistent verified evidence reuses the existing canonical IDs.
+Returns `pending`, `running`, `completed`, or `failed`, with `404 request_not_found` for an unknown request ID. `result` is present only on completion. `listing_id` can be null when a Financial Instrument was verified but no Listing could be resolved; a Listing-scoped Provider Identifier is not bound in that case. `completed_at` is set for both terminal states. A failed request has a `failure_reason` of `provider_unavailable`, `unverified_identity`, `identity_conflict`, or `acquisition_failed`. Clients can submit a new request to retry. Consistent verified evidence reuses the existing canonical IDs, including for previously admitted FIRDS funds. Acquisition does not assign or change any FIRDS classification.
 
 Response:
 

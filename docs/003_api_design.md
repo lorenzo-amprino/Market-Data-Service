@@ -321,6 +321,8 @@ GET /instruments/{instrument_id}
 
 Returns canonical Financial Instrument details and instrument-type-specific metadata. Listings are not embedded; use the listings endpoint to retrieve them.
 
+ETF and Bond Metadata with a recorded retrieval time are usable through seven elapsed days. Older metadata yields `stale` / `stale_metadata` with `metadata: null`; canonical identity remains visible. Without retrieval provenance the stored availability applies. Membership changes, Dividend and Corporate Action timestamps are excluded from this calculation.
+
 Response:
 
 ```json
@@ -391,6 +393,8 @@ GET /listings/{listing_id}/prices/latest?status={status}
 ```
 
 Returns the freshest available daily Observed Price for a Listing. By default, the endpoint may return a provisional or final price. If `status=final`, it returns the latest final price only.
+
+The Listing's Venue calendar determines freshness ([ADR 0014](adr/0014-use-market-calendars-for-price-freshness.md)). A new session starts at its opening instant. A previous Final remains usable through closures and the publication delay. At the deadline the older observation becomes `stale` with null price and OHLCV. When calendar coverage cannot establish freshness, the result is `unavailable` with `market_calendar_unavailable`. These responses use HTTP `200` and leave saved history intact. Enrollment and failed refreshes do not invalidate usable observations.
 
 Available response:
 

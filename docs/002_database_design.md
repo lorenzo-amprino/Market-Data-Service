@@ -462,8 +462,6 @@ PostgreSQL cannot enforce a polymorphic foreign key from `(subject_type, subject
 
 V1 does not introduce `ingestion_job` or `ingestion_job_item` tables. Ingestion can start with Spring scheduling, structured logs, per-run retry/backoff, and simple checkpointing only where needed. Persistent job and item tracking can be added later if operational needs require resumable multi-item workflows, dashboarding, or manual retry management.
 
-V1 does not introduce market calendar tables. Market Calendars are resolved by application code from a library or static dataset using `venue.calendar_code`; database tables for holidays or manual overrides can be added later when operationally needed.
+## Market Calendar days (V10)
 
-## Schema sections
-
-_To be filled as design decisions are resolved._
+`market_calendar_day` is keyed by `venue.calendar_code` and Venue-local `session_date`. Supply one row per covered date, including closures (all instants null). Trading days carry `opens_at` and `closes_at` as offset-bearing instants, plus `final_expected_at` when a publication deadline is established. Use distinct calendar codes for schedules with different deadlines. A missing row is unknown coverage. V10 seeds no schedules or feed windows.

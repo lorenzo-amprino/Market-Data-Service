@@ -7,7 +7,7 @@ public record ListingDetail(
         String symbol,
         String currency,
         String status,
-        boolean preferred,
+        boolean primary,
         String dataAvailability,
         String dataAvailabilityReason,
         VenueSummary venue) {

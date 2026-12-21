@@ -32,6 +32,9 @@ _Avoid_: Exchange, market
 A daily unadjusted open-high-low-close-volume record for a Listing. Observed Prices are specific to the Listing's venue, symbol, and trading currency, and may be Provisional or Final.
 _Avoid_: Instrument price, generic price, intraday bar, adjusted price
 
+**Adjusted Daily History**:
+A separate, explicitly requested series of provider-supplied daily bars for one Listing in its trading currency. Each bar identifies the verified OHLC adjustment basis, volume treatment and Data Provenance. It cannot supply an Observed Price, Latest Price or Final close.
+
 **Adjusted Close**:
 A provider-supplied closing price adjusted for corporate actions or distributions. Adjusted Close is optional in v1 and does not replace the unadjusted Observed Price.
 _Avoid_: Adjusted OHLC, normalized price
@@ -48,9 +51,9 @@ _Avoid_: Settled quote, official quote
 The freshest available Observed Price for a Listing. It may be Provisional during an active trading day or Final when no newer provisional price is available.
 _Avoid_: Real-time price, live quote
 
-**Preferred Listing**:
-The Listing selected by Market Data as the default source when a consumer asks for Financial Instrument-level market data. A Preferred Listing is not necessarily the Listing held in a portfolio.
-_Avoid_: Primary security, default ticker
+**Primary Listing**:
+A Listing explicitly designated as primary by the issuer, the Venue or a qualified reference source with verifiable origin. A Financial Instrument may have at most one recorded Primary Listing. Consumers choose the Listing for Latest Price and history explicitly, even when only one Listing exists or is maintained.
+_Avoid_: Preferred Listing, default ticker
 
 **Dividend**:
 A cash distribution associated with a Financial Instrument. Dividends are facts about the Financial Instrument, not about a specific Listing.
@@ -84,6 +87,9 @@ _Avoid_: Country, issuer country, venue country
 The organization responsible for maintaining an index or benchmark.
 _Avoid_: Issuer, fund manager, data provider
 
+**FIRDS Census**:
+The reports in a complete ESMA weekly FULINS category C release across all MICs. Each report preserves the ISIN, reported name, full CFI, trading MIC and separate technical MIC. Reconciliation uses these reports as evidence. Census presence alone does not establish a canonical Listing or Universe membership; absence does not establish a lifecycle change.
+
 **Data Provider**:
 An external source from which the Market Data Service retrieves market data, reference data, dividends, or corporate actions.
 _Avoid_: Index provider, vendor, source
@@ -109,7 +115,7 @@ The lifecycle state of a Financial Instrument, such as active, inactive, matured
 _Avoid_: Active boolean, listing status
 
 **Universe**:
-The set of Financial Instruments and Listings that the Market Data Service is configured to maintain through ingestion jobs.
+The set of Financial Instruments enrolled for reference-data maintenance and individual Listings explicitly enrolled for price maintenance. FIRDS admission enrolls the Financial Instrument. Membership at either level is independent of the other level and of Data Availability.
 _Avoid_: Watchlist, portfolio, catalog
 
 **Discovery Search**:

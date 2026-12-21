@@ -124,7 +124,7 @@ class FinancialInstrumentCatalogController {
             String symbol,
             String currency,
             String status,
-            boolean preferred) {
+            boolean primary) {
 
         static ListingSummaryResponse from(ListingSummary listing) {
             return new ListingSummaryResponse(
@@ -133,7 +133,7 @@ class FinancialInstrumentCatalogController {
                     listing.symbol(),
                     listing.currency(),
                     listing.status(),
-                    listing.preferred());
+                    listing.primary());
         }
     }
 
@@ -148,7 +148,7 @@ class FinancialInstrumentCatalogController {
             String symbol,
             String currency,
             String status,
-            boolean preferred,
+            boolean primary,
             @JsonProperty("data_availability") String dataAvailability,
             @JsonProperty("data_availability_reason") String dataAvailabilityReason) {
 
@@ -159,7 +159,7 @@ class FinancialInstrumentCatalogController {
                     listing.symbol(),
                     listing.currency(),
                     listing.status(),
-                    listing.preferred(),
+                    listing.primary(),
                     listing.dataAvailability(),
                     listing.dataAvailabilityReason());
         }

@@ -17,7 +17,7 @@ If ADRs do not exist yet, proceed silently. Don't flag their absence; don't sugg
 
 When output names a domain concept — in an issue title, refactor proposal, hypothesis, or test name — use the term as defined in `CONTEXT.md`.
 
-Do not drift to synonyms the glossary explicitly avoids. For example, prefer terms such as `Financial Instrument`, `Listing`, `Listing Symbol`, `Venue`, `Observed Price`, `Latest Price`, and `Preferred Listing` where appropriate.
+Do not drift to synonyms the glossary explicitly avoids. For example, prefer terms such as `Financial Instrument`, `Listing`, `Listing Symbol`, `Venue`, `Observed Price`, `Latest Price`, and `Primary Listing` where appropriate.
 
 If the concept needed is not in the glossary yet, either reconsider the wording or note the gap for `/grill-with-docs`.
 

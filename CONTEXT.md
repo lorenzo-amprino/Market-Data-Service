@@ -109,7 +109,7 @@ The lifecycle state of a Financial Instrument, such as active, inactive, matured
 _Avoid_: Active boolean, listing status
 
 **Universe**:
-The set of Financial Instruments and Listings that the Market Data Service is configured to maintain through ingestion jobs.
+The set of Financial Instruments enrolled for reference-data maintenance and individual Listings explicitly enrolled for price maintenance. FIRDS admission enrolls the Financial Instrument. Membership at either level is independent of the other level and of Data Availability.
 _Avoid_: Watchlist, portfolio, catalog
 
 **Discovery Search**:

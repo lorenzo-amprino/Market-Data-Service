@@ -198,7 +198,9 @@ Response:
 PUT /instruments/{instrument_id}/universe-membership
 ```
 
-Adds or removes a Financial Instrument from the Universe. Financial Instrument Universe membership governs metadata, Dividend, and Corporate Action maintenance. When an existing Financial Instrument enters the Universe, the service creates pending bounded default backfill requests for those data types covering the last five years. Data Availability is not changed by this operation.
+Set reference-data maintenance for an existing Financial Instrument, including one acquired outside FIRDS. FIRDS admission enables this membership automatically. Listing membership is independent. Dividend and Corporate Action maintenance is deferred.
+
+Both membership PUTs require a boolean `member`. They return the resulting membership and unchanged Data Availability. `maintenance_data_types` describes the scope controlled by the flag; when false, no automatic work is authorized. Membership changes preserve saved data. Neither PUT returns or creates legacy backfill requests.
 
 Request:
 
@@ -217,19 +219,7 @@ Response:
   "universe_member": true,
   "data_availability": "unavailable",
   "data_availability_reason": "provider_unavailable",
-  "maintenance_data_types": ["metadata", "dividend", "corporate_action"],
-  "backfills": [
-    {
-      "request_id": "uuid",
-      "subject_type": "financial_instrument",
-      "subject_id": "uuid",
-      "data_type": "dividend",
-      "from_date": "2021-06-15",
-      "to_date": "2026-06-15",
-      "status": "pending",
-      "allow_partial_history": true
-    }
-  ]
+  "maintenance_data_types": ["reference_data"]
 }
 ```
 
@@ -239,7 +229,7 @@ Response:
 PUT /listings/{listing_id}/universe-membership
 ```
 
-Adds or removes a Listing from the Universe. Listing Universe membership governs Observed Price maintenance. When an existing Listing enters the Universe, the service creates a pending bounded default backfill request for daily Observed Prices covering the last five years. `allow_partial_history=true` means ingestion should store shorter provider histories when that is all the Data Provider can supply. Data Availability is not changed by this operation.
+Enable or disable price maintenance for this Listing alone. Each fact requires a qualified source. New Final closes take priority over asynchronous, windowed recovery of missing unadjusted daily OHLCV to the oldest compatible history available. Latest delayed trade refresh runs separately. Unenrollment stops future work and new windows. Reenrollment restores eligibility for missing history. Canonical reads never trigger or expedite jobs.
 
 Request:
 
@@ -258,19 +248,7 @@ Response:
   "universe_member": true,
   "data_availability": "available",
   "data_availability_reason": null,
-  "maintenance_data_types": ["observed_price"],
-  "backfills": [
-    {
-      "request_id": "uuid",
-      "subject_type": "listing",
-      "subject_id": "uuid",
-      "data_type": "observed_price",
-      "from_date": "2021-06-15",
-      "to_date": "2026-06-15",
-      "status": "pending",
-      "allow_partial_history": true
-    }
-  ]
+  "maintenance_data_types": ["final_daily_ohlcv", "latest_delayed_trade"]
 }
 ```
 

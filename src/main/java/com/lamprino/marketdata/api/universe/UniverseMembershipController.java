@@ -1,6 +1,5 @@
 package com.lamprino.marketdata.api.universe;
 
-import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -11,9 +10,10 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.lamprino.marketdata.application.ingestion.UniverseMembershipService;
-import com.lamprino.marketdata.domain.model.BackfillRequest;
 import com.lamprino.marketdata.domain.model.UniverseMembership;
 
 @RestController
@@ -44,6 +44,14 @@ class UniverseMembershipController {
     }
 
     record UniverseMembershipRequest(boolean member) {
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        static UniverseMembershipRequest parse(JsonNode body) {
+            JsonNode member = body.path("member");
+            if (!member.isBoolean()) {
+                throw new IllegalArgumentException("member must be a boolean");
+            }
+            return new UniverseMembershipRequest(member.booleanValue());
+        }
     }
 
     record UniverseMembershipResponse(
@@ -52,8 +60,7 @@ class UniverseMembershipController {
             @JsonProperty("universe_member") boolean universeMember,
             @JsonProperty("data_availability") String dataAvailability,
             @JsonProperty("data_availability_reason") String dataAvailabilityReason,
-            @JsonProperty("maintenance_data_types") List<String> maintenanceDataTypes,
-            List<BackfillResponse> backfills) {
+            @JsonProperty("maintenance_data_types") List<String> maintenanceDataTypes) {
 
         static UniverseMembershipResponse fromInstrument(UniverseMembership membership) {
             return from(membership, membership.subjectId(), null);
@@ -70,31 +77,7 @@ class UniverseMembershipController {
                     membership.universeMember(),
                     membership.dataAvailability(),
                     membership.dataAvailabilityReason(),
-                    membership.maintenanceDataTypes(),
-                    membership.backfills().stream().map(BackfillResponse::from).toList());
-        }
-    }
-
-    record BackfillResponse(
-            @JsonProperty("request_id") UUID requestId,
-            @JsonProperty("subject_type") String subjectType,
-            @JsonProperty("subject_id") UUID subjectId,
-            @JsonProperty("data_type") String dataType,
-            @JsonProperty("from_date") LocalDate fromDate,
-            @JsonProperty("to_date") LocalDate toDate,
-            String status,
-            @JsonProperty("allow_partial_history") boolean allowPartialHistory) {
-
-        static BackfillResponse from(BackfillRequest backfill) {
-            return new BackfillResponse(
-                    backfill.requestId(),
-                    backfill.subjectType(),
-                    backfill.subjectId(),
-                    backfill.dataType(),
-                    backfill.fromDate(),
-                    backfill.toDate(),
-                    backfill.status(),
-                    backfill.allowPartialHistory());
+                    membership.maintenanceDataTypes());
         }
     }
 

@@ -2,6 +2,8 @@ package com.lamprino.marketdata.persistence.jdbc;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Clock;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -28,8 +30,11 @@ class JdbcFinancialInstrumentCatalogRepository implements FinancialInstrumentCat
     @Nullable
     private final JdbcTemplate jdbcTemplate;
 
-    JdbcFinancialInstrumentCatalogRepository(ObjectProvider<JdbcTemplate> jdbcTemplate) {
+    private final Clock clock;
+
+    JdbcFinancialInstrumentCatalogRepository(ObjectProvider<JdbcTemplate> jdbcTemplate, Clock clock) {
         this.jdbcTemplate = jdbcTemplate.getIfAvailable();
+        this.clock = clock;
     }
 
     @Override
@@ -76,7 +81,10 @@ class JdbcFinancialInstrumentCatalogRepository implements FinancialInstrumentCat
                        em.fund_manager, em.domicile_country, em.ter, em.replication,
                        em.distribution_policy, em.benchmark, em.index_provider,
                        bm.maturity_date, bm.coupon, bm.coupon_frequency, bm.currency_code as bond_currency_code,
-                       bm.bond_type
+                       bm.bond_type, case fi.instrument_type
+                         when 'etf' then em.retrieved_at
+                         when 'bond' then bm.retrieved_at
+                       end as metadata_retrieved_at
                 from financial_instrument fi
                 left join etf_metadata em on em.financial_instrument_id = fi.id
                 left join bond_metadata bm on bm.financial_instrument_id = fi.id
@@ -91,7 +99,8 @@ class JdbcFinancialInstrumentCatalogRepository implements FinancialInstrumentCat
                         rs.getString("status"),
                         rs.getString("data_availability"),
                         rs.getString("data_availability_reason"),
-                        metadataFor(rs)), instrumentId)
+                        metadataFor(rs)).evaluateMetadata(
+                                rs.getObject("metadata_retrieved_at", OffsetDateTime.class), clock.instant()), instrumentId)
                 .stream()
                 .findFirst();
     }

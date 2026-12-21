@@ -113,7 +113,7 @@ The set of Financial Instruments and Listings that the Market Data Service is co
 _Avoid_: Watchlist, portfolio, catalog
 
 **Discovery Search**:
-A best-effort search against Data Providers for candidate Financial Instruments or Listings that are not yet known locally. Discovery Search results are candidates, not canonical Market Data Service records.
+An explicit best-effort search against qualified, enabled Data Providers for candidate Financial Instruments or Listings. Local matches are indicative only. Discovery Search does not create canonical records or change Universe membership.
 _Avoid_: Search, lookup, canonical search
 
 **Instrument Discovery Request**:

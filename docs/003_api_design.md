@@ -112,7 +112,11 @@ GET /instrument-discovery/search?q={query}&limit={limit}
 
 Searches external Data Providers synchronously for best-effort candidate Financial Instruments or Listings that may not be known locally. Results are not canonical Market Data Service records until acquired through an Instrument Discovery Request. The endpoint may be rate-limited, disabled by provider or environment, and may return partial or incomplete results.
 
-If a candidate appears to match an already-known local record, `already_known` and the known IDs are populated.
+Supply a nonblank `q` and optionally `limit` (1–100, default 50 across all sources). Invalid requests return `400 invalid_request`. A successful source yields `200` with `items`, even when empty or another source fails. With no success, a provider rate limit yields `429 provider_rate_limited`; otherwise disabled or temporarily unavailable discovery yields `503 discovery_unavailable`. Errors use the common error envelope above.
+
+`already_known` and the known IDs are indicative only. Search checks provider-scoped identifiers, ISIN and Venue plus Listing Symbol against the local catalog. Conflicting identities or Listing attributes suppress the hint. An ISIN alone never selects a Listing. Discovery neither writes canonical data nor changes Universe membership.
+
+**Qualification gate:** No real channel is qualified or enabled here. Before implementing `QualifiedDiscoveryProvider` on a Data Provider adapter, document permission for automated search and intended result use, repeatable access and measured limits from the target environment, and sample evidence for identifier, Venue, symbol and currency mappings (including ambiguous and incomplete results). Require explicit per-source deployment opt-in via `discoveryEnabled()` with a disabled default. General ingestion enablement is insufficient. Adapters bound network timeouts, normalize candidate fields and signal throttling with `RateLimitedException`. The example below is illustrative only.
 
 Response:
 

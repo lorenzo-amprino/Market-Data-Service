@@ -81,17 +81,19 @@ class FirdsListingReconciliationIT {
         var second = line("B", "ETFP", ETFP, "WORLD-USD", "USD", null);
         var third = line("C", "XMIL", XMIL, "WORLD", "EUR", null);
         var alias = line("A", "ETFA", ETFP, "WORLD", "EUR", "official-venue-alias-document");
+        var aliasOnly = line("F", "ETFA", ETFP, "WORLD-GBP", "GBP", "official-venue-alias-document");
         var technicalOnly = line("D", "XOFF", ETFP, "TECH", "EUR", "mapping-but-not-trading");
         var unverifiedAlias = line("E", "XMIL", ETFP, "NOALIAS", "EUR", null);
 
         assertThat(catalog.findByVenueCodeAndSymbol("ETFP", "WORLD")).isEmpty();
         reconciliation.reconcile(RELEASE, RETRIEVED,
-                List.of(first, second, third, alias, technicalOnly, unverifiedAlias), List.of(), List.of());
+                List.of(first, second, third, alias, aliasOnly, technicalOnly, unverifiedAlias), List.of(), List.of());
 
         var instrument = catalog.findByIsin(ISIN).orElseThrow().instrument().instrumentId();
         assertThat(catalog.findListingsByInstrumentId(instrument))
                 .extracting(listing -> listing.venue().venueCode() + ":" + listing.symbol() + ":" + listing.primary())
-                .containsExactly("ETFP:WORLD:false", "ETFP:WORLD-USD:false", "XMIL:WORLD:false");
+                .containsExactly("ETFP:WORLD:false", "ETFP:WORLD-GBP:false", "ETFP:WORLD-USD:false",
+                        "XMIL:WORLD:false");
     }
 
     @Test
@@ -146,6 +148,30 @@ class FirdsListingReconciliationIT {
                 List.of(improperCurrencyChange, occupiedLookup), List.of(), List.of());
         assertThat(catalog.findByVenueCodeAndSymbol("ETFP", "WORLD-GBP")).isEmpty();
         assertThat(catalog.findByVenueCodeAndSymbol("ETFP", "WORLD-R").orElseThrow().listing()).isEqualTo(corrected);
+    }
+
+    @Test
+    void doesNotApplyABackdatedRenameOverALaterVerifiedSnapshot() {
+        var current = line("A", "ETFP", ETFP, "WORLD", "EUR", null);
+        reconciliation.reconcile(RELEASE, RETRIEVED, List.of(current), List.of(), List.of());
+        var confirmation = RELEASE.plusWeeks(1);
+        var confirmationTime = RETRIEVED.plusSeconds(7 * 86400);
+        publishEtfp(confirmation, confirmationTime);
+        reconciliation.reconcile(confirmation, confirmationTime, List.of(current), List.of(), List.of());
+
+        var later = RELEASE.plusWeeks(2);
+        var laterTime = RETRIEVED.plusSeconds(14 * 86400);
+        publishEtfp(later, laterTime);
+        var olderRename = change("A", "STALE", "EUR", FirdsListingEvidence.LineChange.RENAME, 5);
+        reconciliation.reconcile(later, laterTime, List.of(olderRename), List.of(), List.of());
+
+        assertThat(catalog.findByVenueCodeAndSymbol("ETFP", "WORLD")).isPresent();
+        assertThat(catalog.findByVenueCodeAndSymbol("ETFP", "STALE")).isEmpty();
+    }
+
+    private void publishEtfp(LocalDate date, Instant retrievedAt) {
+        census.publish(new FirdsCensus.Snapshot(new FirdsFull(date, List.of("next.zip")), retrievedAt),
+                sink -> sink.accept(new FirdsReport(ISIN, "World", "CEOGES", "ETFP", "XOFF")));
     }
 
     @Test

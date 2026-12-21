@@ -36,12 +36,19 @@ class JdbcFirdsListingReconciliation implements FirdsListingReconciliation {
                 .query(Boolean.class).single()) {
             return;
         }
-        // Serialize the short local reconciliation write phase, including concurrent catalog admissions.
-        // Canonical reads can continue while we check lookup collisions and record the winning facts.
-        jdbc.execute("lock table listing in share row exclusive mode");
+        jdbc.execute("lock table firds_listing_line in share row exclusive mode");
         storeLines(release, lines);
         storeLifecycle(release, lifecycle);
         storePrimary(release, primary);
+        // Acquisition locks the instrument before writing a Listing. Use the same order here, then
+        // keep the lookup collision checks stable while applying the local decisions.
+        db.sql("""
+                select i.id from financial_instrument i where i.classification_release = :release
+                  and exists (select from firds_listing_line_evidence e
+                              where e.release_date = :release and e.complete and e.isin = i.isin)
+                order by i.id for key share
+                """).param("release", release).query(UUID.class).list();
+        jdbc.execute("lock table listing in share row exclusive mode");
         LocalDate today = asOf.atOffset(ZoneOffset.UTC).toLocalDate();
         applyLines(release, today, asOf);
         applyLifecycle(today, asOf);
@@ -211,7 +218,7 @@ class JdbcFirdsListingReconciliation implements FirdsListingReconciliation {
             return;
         }
         var existing = db.sql("""
-                select l.id, l.financial_instrument_id, l.venue_code, l.currency_code,
+                select l.id, l.financial_instrument_id, l.venue_code, l.symbol, l.currency_code,
                        coalesce(e.effective_date, e.release_date) as effective
                 from firds_listing_line b join listing l on l.id = b.listing_id
                 join firds_listing_line_evidence e on e.id = b.last_line_evidence_id
@@ -226,10 +233,18 @@ class JdbcFirdsListingReconciliation implements FirdsListingReconciliation {
 
     private void amend(Candidate line, CanonicalLine existing) {
         if (!line.instrumentId().equals(existing.financialInstrumentId())
-                || !line.effective().isAfter(existing.effective())
-                || "SNAPSHOT".equals(line.changeKind())
-                || ("RENAME".equals(line.changeKind()) && (!line.venueCode().equals(existing.venueCode())
-                        || !line.currencyCode().equals(existing.currencyCode())))) {
+                || !line.effective().isAfter(existing.effective())) {
+            return;
+        }
+        boolean sameVenueAndCurrency = line.venueCode().equals(existing.venueCode())
+                && line.currencyCode().equals(existing.currencyCode());
+        if ("SNAPSHOT".equals(line.changeKind())) {
+            if (sameVenueAndCurrency && line.symbol().equals(existing.symbol())) {
+                recordLineEvidence(line);
+            }
+            return;
+        }
+        if ("RENAME".equals(line.changeKind()) && !sameVenueAndCurrency) {
             return;
         }
         int updated = db.sql("""
@@ -239,9 +254,13 @@ class JdbcFirdsListingReconciliation implements FirdsListingReconciliation {
                 """).params(line.venueCode(), line.symbol(), line.currencyCode(), existing.id(),
                 line.venueCode(), line.symbol(), existing.id()).update();
         if (updated != 0) {
-            db.sql("update firds_listing_line set last_line_evidence_id = ? where line_key = ?")
-                    .params(line.id(), line.lineKey()).update();
+            recordLineEvidence(line);
         }
+    }
+
+    private void recordLineEvidence(Candidate line) {
+        db.sql("update firds_listing_line set last_line_evidence_id = ? where line_key = ?")
+                .params(line.id(), line.lineKey()).update();
     }
 
     private boolean verifyVenue(Candidate line) {
@@ -279,7 +298,7 @@ class JdbcFirdsListingReconciliation implements FirdsListingReconciliation {
             String timezone, String calendarCode, String symbol, String currencyCode, String status,
             String changeKind, LocalDate effective) {}
 
-    private record CanonicalLine(UUID id, UUID financialInstrumentId, String venueCode,
+    private record CanonicalLine(UUID id, UUID financialInstrumentId, String venueCode, String symbol,
             String currencyCode, LocalDate effective) {}
 
     private record PrimaryDecision(UUID instrumentId, UUID listingId) {}

@@ -10,7 +10,7 @@ This document describes the v1 internal HTTP API design for Market Data Service.
 - Natural identifiers such as ISIN, venue code plus symbol, and provider identifiers are resolved through lookup endpoints.
 - Canonical read APIs serve local database data and do not call external Data Providers synchronously.
 - Explicit Discovery Search endpoints may call Data Providers synchronously and return best-effort candidates.
-- Acquisition/backfill happens through asynchronous Instrument Discovery Requests.
+- Instrument Discovery Requests verify and acquire canonical identities asynchronously. Maintenance is controlled separately.
 - Missing resources return `404`; unavailable data for existing resources returns `200` with explicit Data Availability.
 - Consumers must supply a Listing UUID for Latest Price and history. The service never chooses a Listing or aggregates series, even for a single or sole maintained Listing.
 - Prices are daily observed prices in the Listing currency.

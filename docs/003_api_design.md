@@ -370,6 +370,50 @@ Response:
 
 Missing instrument returns `404` with `instrument_not_found`.
 
+### Get current prices
+
+```http
+GET /listings/{listingId}/prices/current
+GET /instruments/{instrumentId}/prices/current?listing_id={listingId}
+```
+
+The Listing route returns one result. The Financial Instrument route returns an unpaged `{ "items": [...] }` ordered by `venue_code`, `symbol`, then `listing_id`. Omit `listing_id` to get all canonical Listings, including ones without usable data. A filter must identify a Listing of the requested Financial Instrument and keeps the collection shape. A known Financial Instrument without Listings returns `200` with empty `items`. An unknown Financial Instrument, an unknown Listing, or a filter belonging to another Financial Instrument returns `404`.
+
+Each result identifies the Listing and its trading currency and has two independent blocks:
+
+```json
+{
+  "instrument_id": "11111111-1111-1111-1111-111111111111",
+  "listing_id": "22222222-2222-2222-2222-222222222222",
+  "venue_code": "XETR",
+  "symbol": "VWCE",
+  "currency": "EUR",
+  "delayed_trade": {
+    "data_availability": "unavailable",
+    "data_availability_reason": "not_maintained",
+    "price": null,
+    "session_date": null,
+    "data_provider": null,
+    "retrieved_at": null,
+    "executed_at": null
+  },
+  "final_close": {
+    "data_availability": "available",
+    "data_availability_reason": null,
+    "price": 8.18,
+    "session_date": "2026-06-01",
+    "data_provider": "example",
+    "retrieved_at": "2026-06-01T18:10:00Z"
+  }
+}
+```
+
+Session dates come from the Listing's Market Calendar; timestamps are offset-bearing ISO 8601. The latest valid Delayed Trade is selected by execution time from the most recent session that has opened. It stays current across closures and holidays. At the next opening, the previous session's executions stop qualifying. Cancelling an execution exposes the next-most-recent valid execution for that session, if any; a correction replaces the original execution's values.
+
+Final close uses the latest eligible unadjusted Final daily bar for a completed session. An earlier close stays available until the next publication deadline, then becomes `stale` with null price unless a newer Final is present. Provisional observations, adjusted history, other Listings and the other current-price block never fill a gap.
+
+Known Listings always return both blocks. If a usable value exists, a failed refresh does not hide it. Otherwise `data_availability_reason` is `market_calendar_unavailable` when the required session cannot be verified, `not_maintained` when the fact is not maintained, `provider_unavailable` after a recorded ingestion failure, `no_trade_observed_for_session` when no valid execution was observed for that session, or `no_final_price` when the required Final is absent. `no_trade_observed_for_session` does not mean that no trading occurred. See the [current-price resolution](https://github.com/lorenzo-amprino/Market-Data-Service/issues/53#issuecomment-7891458008) and [ADR 0014](adr/0014-use-market-calendars-for-price-freshness.md).
+
 ### Get latest Listing price
 
 ```http

@@ -405,30 +405,30 @@ Legacy pending/running rows remain unique per subject and data type.
 
 ### `instrument_discovery_request`
 
-Tracks asynchronous acquisition requests for candidate instruments or listings selected through Discovery Search or supplied directly by an admin, user, or portfolio-driven workflow. Discovery Search candidates themselves are not persisted in v1 unless acquisition is requested.
+Tracks asynchronous acquisition by Provider Identifier, supplied directly or from Discovery Search. Candidate hints are not persisted. The requested code need not reference an existing Data Provider; an unknown or disabled provider becomes a recorded failure without creating a provider record. The result IDs, evidence reference and retrieval time are committed with successful canonical admission in one transaction. Workers can reclaim a running request after a five-minute lease; a stale worker cannot complete it. Requests do not change Universe membership.
 
 ```sql
 create table instrument_discovery_request (
   id uuid primary key,
-  status text not null,
-  query text null,
-  provider_code text null references data_provider (provider_code),
-  provider_identifier text null,
-  requested_by text null,
-  add_to_universe boolean not null default true,
+  provider_code text not null,
+  provider_identifier text not null,
+  status text not null default 'pending'
+    check (status in ('pending', 'running', 'completed', 'failed')),
+  created_at timestamptz not null default now(),
+  started_at timestamptz null,
+  source_reference text null,
+  retrieved_at timestamptz null,
+  completed_at timestamptz null,
   result_financial_instrument_id uuid null references financial_instrument (id),
   result_listing_id uuid null references listing (id),
   failure_reason text null,
-  created_at timestamptz not null,
-  updated_at timestamptz not null,
-  completed_at timestamptz null,
-
-  constraint instrument_discovery_request_status_check
-    check (status in ('pending', 'running', 'completed', 'failed', 'cancelled'))
+  check ((status in ('completed', 'failed')) = (completed_at is not null)),
+  check ((status = 'completed') = (result_financial_instrument_id is not null)),
+  check ((status = 'failed') = (failure_reason is not null))
 );
 
-create index instrument_discovery_request_status_created_at_idx
-  on instrument_discovery_request (status, created_at);
+create index instrument_discovery_work on instrument_discovery_request (created_at)
+  where status in ('pending', 'running');
 ```
 
 ### `provider_raw_response`

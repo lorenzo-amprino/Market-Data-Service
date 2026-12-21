@@ -10,7 +10,7 @@ This document describes the v1 internal HTTP API design for Market Data Service.
 - Natural identifiers such as ISIN, venue code plus symbol, and provider identifiers are resolved through lookup endpoints.
 - Canonical read APIs serve local database data and do not call external Data Providers synchronously.
 - Explicit Discovery Search endpoints may call Data Providers synchronously and return best-effort candidates.
-- Acquisition/backfill happens through asynchronous Instrument Discovery Requests.
+- Instrument Discovery Requests verify and acquire canonical identities asynchronously. Maintenance is controlled separately.
 - Missing resources return `404`; unavailable data for existing resources returns `200` with explicit Data Availability.
 - Consumers must supply a Listing UUID for Latest Price and history. The service never chooses a Listing or aggregates series, even for a single or sole maintained Listing.
 - Prices are daily observed prices in the Listing currency.
@@ -156,15 +156,14 @@ Response:
 POST /instrument-discovery-requests
 ```
 
-Creates an asynchronous acquisition request for a selected Discovery Search candidate or directly supplied provider identifier.
+Queues verified acquisition for a selected Discovery Search candidate or directly supplied Provider Identifier. Submit the candidate object itself or just its `provider` and `provider_identifier`; the worker uses only these two values and verifies the evidence independently. `add_to_universe` is rejected with `400 invalid_request`. Use the separate Universe membership PUTs for maintenance. Acquisition never changes existing membership or starts a backfill.
 
 Request:
 
 ```json
 {
   "provider": "yahoo",
-  "provider_identifier": "VWCE.DE",
-  "add_to_universe": true
+  "provider_identifier": "VWCE.DE"
 }
 ```
 
@@ -177,7 +176,7 @@ Response: `202 Accepted`
 }
 ```
 
-If `add_to_universe=true`, successful acquisition adds the created instrument/listing to the Universe and starts bounded ingestion/backfill. If `add_to_universe=false`, acquisition creates only canonical/reference records unless a separate explicit backfill request is introduced.
+**Qualification gate:** No real channel is qualified or enabled for acquisition. Before implementing `QualifiedAcquisitionProvider`, document permission for automated retrieval and retention of the verified facts, repeatable access and measured limits, and evidence linking the exact Provider Identifier to the Financial Instrument and, where applicable, the trading line. Require an enabled Data Provider record and explicit `acquisitionEnabled()` opt-in independently of Discovery Search and general ingestion. The adapter supplies a durable evidence reference and bounds its lookup time below the five-minute worker lease. The example uses an illustrative provider code.
 
 ### Get Instrument Discovery Request
 
@@ -185,7 +184,7 @@ If `add_to_universe=true`, successful acquisition adds the created instrument/li
 GET /instrument-discovery-requests/{request_id}
 ```
 
-Returns the current state and result of an asynchronous acquisition request.
+Returns `pending`, `running`, `completed`, or `failed`, with `404 request_not_found` for an unknown request ID. `result` is present only on completion. `listing_id` can be null when a Financial Instrument was verified but no Listing could be resolved; a Listing-scoped Provider Identifier is not bound in that case. `completed_at` is set for both terminal states. A failed request has a `failure_reason` of `provider_unavailable`, `unverified_identity`, `identity_conflict`, or `acquisition_failed`. Clients can submit a new request to retry. Consistent verified evidence reuses the existing canonical IDs, including for previously admitted FIRDS funds. Acquisition does not assign or change any FIRDS classification.
 
 Response:
 
@@ -640,9 +639,9 @@ Missing subject returns `404` with `instrument_not_found` or `listing_not_found`
 - `200 OK`: successful synchronous read, including empty search results or unavailable data for an existing resource.
 - `202 Accepted`: asynchronous Instrument Discovery Request created.
 - `400 Bad Request`: invalid query parameters or malformed request body.
-- `404 Not Found`: addressed canonical resource or exact lookup target does not exist locally.
+- `404 Not Found`: addressed resource (including an Instrument Discovery Request) or exact lookup target does not exist locally.
 - `409 Conflict`: exact lookup is ambiguous.
-- `429 Too Many Requests`: Discovery Search or acquisition request is rate-limited.
+- `429 Too Many Requests`: Discovery Search is rate-limited.
 - `503 Service Unavailable`: Discovery Search is disabled or provider discovery is temporarily unavailable.
 
 ## V1 exclusions

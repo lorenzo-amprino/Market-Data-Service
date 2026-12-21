@@ -5,7 +5,7 @@ The Market Data Service provides canonical market reference data and historical 
 ## Language
 
 **Financial Instrument**:
-An economic market-related item tracked by the platform, such as a stock, ETF, or bond. A Financial Instrument may have multiple Listings; cash, indexes, and non-ETF funds are not Financial Instruments in v1.
+An economic market-related item tracked by the platform, such as a stock, bond, ETF, or other collective investment vehicle. A Financial Instrument may have zero or more Listings. Cash and indexes are outside the v1 scope.
 _Avoid_: Security, titolo, asset
 
 **ISIN**:
@@ -98,6 +98,9 @@ _Avoid_: Issuer, fund manager, data provider
 
 **FIRDS Census**:
 The reports in a complete ESMA weekly FULINS category C release across all MICs. Each report preserves the ISIN, reported name, full CFI, trading MIC and separate technical MIC. Reconciliation uses these reports as evidence. Census presence alone does not establish a canonical Listing or Universe membership; absence does not establish a lifecycle change.
+
+**CFI Group**:
+The first two letters of the last verified FIRDS CFI for a Financial Instrument. `CE` identifies an ETF; `CI`, `CB`, `CH`, `CS`, `CF`, `CP`, and `CM` identify other collective investment vehicles. No group is inferred from an existing type or Listing. Conflicting or indeterminate reports leave the last verified group in place.
 
 **Data Provider**:
 An external source from which the Market Data Service retrieves market data, reference data, dividends, or corporate actions.

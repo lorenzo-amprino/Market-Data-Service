@@ -17,12 +17,15 @@ public class FirdsCensusJob {
     private final FirdsCensus census;
     private final Clock clock;
     private final ProviderCalls calls;
+    private final FirdsListingReconciliationJob listings;
 
-    public FirdsCensusJob(FirdsSource source, FirdsCensus census, Clock clock, ProviderCalls calls) {
+    public FirdsCensusJob(FirdsSource source, FirdsCensus census, Clock clock, ProviderCalls calls,
+            FirdsListingReconciliationJob listings) {
         this.calls = calls;
         this.source = source;
         this.census = census;
         this.clock = clock;
+        this.listings = listings;
     }
 
     @Scheduled(cron = "${market-data.firds.cron:0 0 6 * * SUN}", zone = "UTC")
@@ -34,6 +37,7 @@ public class FirdsCensusJob {
             census.publish(new FirdsCensus.Snapshot(full, clock.instant()), sink -> source.read(full, sink));
             return null;
         });
+        listings.run();
         LOG.info("job=firds_full provider=esma release={} status=finished", full.release());
     }
 }

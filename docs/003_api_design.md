@@ -65,6 +65,8 @@ Time-series endpoints use explicit date ranges with `from` and `to` query parame
 
 Catalog Listing collections sort by `venue_code`, then `symbol`, ascending. `primary` is true only for an explicitly recorded designation from the issuer, Venue or a qualified source with verifiable origin. At most one Listing per Financial Instrument can be marked. Without a recorded designation, every Listing returns `primary: false`.
 
+FIRDS reports do not appear as Listings. The catalog exposes independently attested trading lines, including multiple lines for the same reported ISIN and trading MIC when their Venue and Listing Symbol identify them separately. Conflicting current Primary attestations produce `primary: false` for all Listings of the Financial Instrument. A verified same-line rename updates the Venue/Symbol lookup while preserving the Listing UUID and history; the previous symbol is not a lookup alias.
+
 ## Endpoints
 
 ### Local instrument search

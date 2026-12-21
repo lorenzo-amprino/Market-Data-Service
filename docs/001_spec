@@ -226,7 +226,7 @@ Data Provider alternativo.
   "symbol": "ENEL",
   "currency": "EUR",
   "status": "active",
-  "preferred": true
+  "primary": true
 }
 ```
 
@@ -248,7 +248,7 @@ bond
 
 V1 espone i prezzi nella valuta della Listing. Il servizio può memorizzare Listing in valute diverse, ma non fornisce tassi FX o conversione valutaria in v1. I consumer sono responsabili della propria policy valutaria.
 
-V1 stores daily unadjusted OHLCV prices only. Intraday synchronisation may refresh the current trading day's daily bar, but the service does not expose intraday bars in v1. When supplied by a Data Provider, an optional adjusted close may be stored; v1 does not calculate adjusted OHLCV internally.
+Observed Prices store daily unadjusted OHLCV. Intraday synchronisation may refresh the current trading day's daily bar, but the service does not expose intraday bars in v1. An optional provider-supplied Adjusted Close remains a separate field. Consumers can explicitly request provider-supplied Adjusted Daily History at `GET /listings/{listingId}/prices/adjusted` (ADR 0007). V1 does not calculate adjustments or fill gaps between series.
 
 Observed prices can be provisional or final. The current trading day's daily bar is provisional until the trading day is complete and the provider data is settled. Latest price endpoints return the freshest available observed price, whether provisional or final, and include its status in the response.
 
@@ -372,7 +372,7 @@ Contiene:
 * venue code
 * simboli di mercato
 * valuta di negoziazione
-* preferred listing
+* designazione esplicita di Primary Listing, se attestata da una fonte qualificata
 
 ---
 
@@ -435,7 +435,8 @@ Esempio:
 {
   "instrument_id": "...",
   "data_availability": "unavailable",
-  "data_availability_reason": "no_preferred_listing",
+  "listing_id": "...",
+  "data_availability_reason": "no_price_history",
   "price": null
 }
 ```
@@ -531,7 +532,9 @@ GET /instruments/{instrument_id}/listings
 
 ---
 
-## Prezzo corrente di una listing
+Il consumer sceglie la Listing per Latest Price e storico anche quando è unica, è la sola mantenuta o è la Primary Listing. Il servizio ordina le Listing per `venue_code` e `symbol` e restituisce `primary: false` in assenza di una designazione registrata.
+
+## Latest Price di una listing
 
 Endpoint canonico per i prezzi osservati.
 
@@ -568,57 +571,13 @@ Esempio risposta:
 
 ---
 
-## Prezzo corrente di uno strumento finanziario
-
-Endpoint di convenienza. Usa la Preferred Listing dello strumento finanziario e restituisce quale listing è stata usata.
-
-```http
-GET /instruments/{instrument_id}/prices/latest
-```
-
-Parametri opzionali:
-
-```text
-status=final
-```
-
----
-
 ## Storico prezzi di una listing
 
 ```http
-GET /listings/{listing_id}/prices/history
+GET /listings/{listing_id}/prices?from={date}&to={date}&interval=daily
 ```
 
-Parametri:
-
-```text
-from
-to
-status
-```
-
-V1 restituisce solo prezzi giornalieri.
-
----
-
-## Storico prezzi di uno strumento finanziario
-
-Endpoint di convenienza. Usa la Preferred Listing dello strumento finanziario.
-
-```http
-GET /instruments/{instrument_id}/prices/history
-```
-
-Parametri:
-
-```text
-from
-to
-status
-```
-
-V1 restituisce solo prezzi giornalieri.
+Le date sono obbligatorie e incluse. L'intervallo opzionale ammette solo `daily`.
 
 ---
 
@@ -636,7 +595,7 @@ GET /instruments/{instrument_id}/dividends
 
 Il modello usa due aggregati principali per garantire atomicità e coerenza:
 
-* **Financial Instrument aggregate**: possiede identità, status, metadata, dividends, corporate actions e relazione con le Listing. La Preferred Listing appartiene a questo aggregato.
+* **Financial Instrument aggregate**: possiede identità, status, metadata, dividends, corporate actions e relazione con le Listing. L'eventuale designazione di una sola Primary Listing appartiene a questo aggregato.
 * **Listing price aggregate/series**: possiede gli Observed Prices per una singola Listing.
 
 Gli aggiornamenti sono atomici per aggregato. L'ingestion di prezzi non blocca o aggiorna l'intero aggregato Financial Instrument a meno che non sia necessario.

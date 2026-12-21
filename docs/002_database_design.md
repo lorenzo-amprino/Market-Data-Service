@@ -127,6 +127,8 @@ create index listing_financial_instrument_id_idx
   on listing (financial_instrument_id);
 ```
 
+The existing `listing.preferred` column stores the explicit Primary Listing designation exposed as `primary`. Its default is false and the partial unique index allows at most one per Financial Instrument. Only a qualified attestation can set the marker. No backfill, price selection or ordering is derived from it.
+
 `currency_code` is stored as text in v1; a `currency` reference table can be introduced later if needed.
 
 ### `data_provider`
@@ -226,6 +228,10 @@ create index observed_price_retrieved_at_idx
 Ingestion upserts may update a provisional record to final for the same `(listing_id, price_date)`. A final record should not normally become provisional again, but provider corrections may update final price values while keeping `status = 'final'` and refreshing `retrieved_at`.
 
 Latest price endpoints query `observed_price` directly using `(listing_id, price_date desc)` in v1. No separate `latest_price` table is required initially.
+
+### `adjusted_price`
+
+V12 stores one provider-supplied adjusted OHLCV bar per `(listing_id, price_date)` independently of `observed_price`. The Listing supplies trading currency, and `price_date` is its Venue session date, independent of the retrieval timestamp. Each row carries the winning provider, retrieval time, verified OHLC basis, volume treatment, methodology and any known Venue differences. Writers must verify the source conventions before admission (ADR 0007); database checks constrain the supported vocabulary but cannot verify provider claims. No feed is enabled by this migration.
 
 ### `dividend`
 

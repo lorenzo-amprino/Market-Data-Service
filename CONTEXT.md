@@ -87,6 +87,9 @@ _Avoid_: Country, issuer country, venue country
 The organization responsible for maintaining an index or benchmark.
 _Avoid_: Issuer, fund manager, data provider
 
+**FIRDS Census**:
+The reports in a complete ESMA weekly FULINS category C release across all MICs. Each report preserves the ISIN, reported name, full CFI, trading MIC and separate technical MIC. Reconciliation uses these reports as evidence. Census presence alone does not establish a canonical Listing or Universe membership; absence does not establish a lifecycle change.
+
 **Data Provider**:
 An external source from which the Market Data Service retrieves market data, reference data, dividends, or corporate actions.
 _Avoid_: Index provider, vendor, source
@@ -112,7 +115,7 @@ The lifecycle state of a Financial Instrument, such as active, inactive, matured
 _Avoid_: Active boolean, listing status
 
 **Universe**:
-The set of Financial Instruments and Listings that the Market Data Service is configured to maintain through ingestion jobs.
+The set of Financial Instruments enrolled for reference-data maintenance and individual Listings explicitly enrolled for price maintenance. FIRDS admission enrolls the Financial Instrument. Membership at either level is independent of the other level and of Data Availability.
 _Avoid_: Watchlist, portfolio, catalog
 
 **Discovery Search**:

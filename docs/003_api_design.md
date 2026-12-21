@@ -468,6 +468,39 @@ Response:
 
 If the Listing exists but no prices are available for the requested range, the endpoint returns `200` with an empty `items` array and explicit Data Availability. Missing Listing returns `404` with `listing_not_found`.
 
+### Get Adjusted Daily History
+
+```http
+GET /listings/{listing_id}/prices/adjusted?from=2026-06-01&to=2026-06-03
+```
+
+Both dates are required, inclusive Venue session dates. Only `interval=daily` is supported (default). Reversed ranges and unsupported intervals return `400`. A missing Listing returns `404 listing_not_found`. A known Listing with no adjusted rows in range returns `200`, `items: []`, `data_availability: unavailable` and `data_availability_reason: no_adjusted_price_history`.
+
+Example with a synthetic source. Supported OHLC bases are `splits`, `distributions` and `splits_and_distributions`. Volume can use any of these conventions or `unadjusted`.
+
+```json
+{
+  "listing_id": "22222222-2222-2222-2222-222222222222",
+  "instrument_id": "11111111-1111-1111-1111-111111111111",
+  "currency": "EUR",
+  "data_availability": "available",
+  "data_availability_reason": null,
+  "items": [{
+    "date": "2026-06-03",
+    "open": 4.10, "high": 4.20, "low": 4.00, "close": 4.15,
+    "volume": 240,
+    "ohlc_adjustment_basis": "splits",
+    "volume_treatment": "unadjusted",
+    "methodology": "Backward split adjustment",
+    "venue_differences": "Excludes closing auction",
+    "data_provider": "fixture",
+    "retrieved_at": "2026-06-04T00:10:00Z"
+  }]
+}
+```
+
+Items are ordered by date ascending. Availability indicates at least one bar in range; gaps remain gaps. Volume treatment is independent of OHLC adjustment. `venue_differences` records known differences; null makes no claim of official Venue equivalence. Neither series supplies missing dates for the other. The optional `adjusted_close` on Observed Prices remains independent. Latest Price and Final close never use this series.
+
 ### Get Financial Instrument dividends
 
 ```http

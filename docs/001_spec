@@ -248,7 +248,7 @@ bond
 
 V1 espone i prezzi nella valuta della Listing. Il servizio può memorizzare Listing in valute diverse, ma non fornisce tassi FX o conversione valutaria in v1. I consumer sono responsabili della propria policy valutaria.
 
-V1 stores daily unadjusted OHLCV prices only. Intraday synchronisation may refresh the current trading day's daily bar, but the service does not expose intraday bars in v1. When supplied by a Data Provider, an optional adjusted close may be stored; v1 does not calculate adjusted OHLCV internally.
+Observed Prices store daily unadjusted OHLCV. Intraday synchronisation may refresh the current trading day's daily bar, but the service does not expose intraday bars in v1. An optional provider-supplied Adjusted Close remains a separate field. Consumers can explicitly request provider-supplied Adjusted Daily History at `GET /listings/{listingId}/prices/adjusted` (ADR 0007). V1 does not calculate adjustments or fill gaps between series.
 
 Observed prices can be provisional or final. The current trading day's daily bar is provisional until the trading day is complete and the provider data is settled. Latest price endpoints return the freshest available observed price, whether provisional or final, and include its status in the response.
 

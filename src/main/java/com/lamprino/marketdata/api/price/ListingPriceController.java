@@ -16,6 +16,7 @@ import org.springframework.format.annotation.DateTimeFormat;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.lamprino.marketdata.application.price.ListingPriceService;
+import com.lamprino.marketdata.domain.model.AdjustedListingPrices;
 import com.lamprino.marketdata.domain.model.HistoricalListingPrices;
 import com.lamprino.marketdata.domain.model.LatestListingPrice;
 import com.lamprino.marketdata.domain.model.ObservedListingPrice;
@@ -27,6 +28,49 @@ class ListingPriceController {
 
     ListingPriceController(ListingPriceService service) {
         this.service = service;
+    }
+
+    @GetMapping("/listings/{listingId}/prices/adjusted")
+    AdjustedHistoryResponse adjusted(
+            @PathVariable UUID listingId,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(value = "interval", required = false) String interval) {
+        return service.adjustedPrices(listingId, from, to, interval)
+                .map(AdjustedHistoryResponse::from)
+                .orElseThrow(ListingNotFoundException::new);
+    }
+
+    record AdjustedHistoryResponse(
+            @JsonProperty("listing_id") UUID listingId,
+            @JsonProperty("instrument_id") UUID instrumentId,
+            String currency,
+            @JsonProperty("data_availability") String dataAvailability,
+            @JsonProperty("data_availability_reason") String dataAvailabilityReason,
+            List<AdjustedBarResponse> items) {
+
+        static AdjustedHistoryResponse from(AdjustedListingPrices prices) {
+            boolean empty = prices.items().isEmpty();
+            return new AdjustedHistoryResponse(prices.listingId(), prices.instrumentId(), prices.currency(),
+                    empty ? "unavailable" : "available", empty ? "no_adjusted_price_history" : null,
+                    prices.items().stream().map(AdjustedBarResponse::from).toList());
+        }
+    }
+
+    record AdjustedBarResponse(
+            LocalDate date, BigDecimal open, BigDecimal high, BigDecimal low, BigDecimal close, BigDecimal volume,
+            @JsonProperty("ohlc_adjustment_basis") String ohlcAdjustmentBasis,
+            @JsonProperty("volume_treatment") String volumeTreatment,
+            String methodology,
+            @JsonProperty("venue_differences") String venueDifferences,
+            @JsonProperty("data_provider") String dataProvider,
+            @JsonProperty("retrieved_at") OffsetDateTime retrievedAt) {
+
+        static AdjustedBarResponse from(AdjustedListingPrices.Bar bar) {
+            return new AdjustedBarResponse(bar.date(), bar.open(), bar.high(), bar.low(), bar.close(), bar.volume(),
+                    bar.ohlcAdjustmentBasis(), bar.volumeTreatment(), bar.methodology(), bar.venueDifferences(),
+                    bar.dataProvider(), bar.retrievedAt());
+        }
     }
 
     @GetMapping("/listings/{listingId}/prices")

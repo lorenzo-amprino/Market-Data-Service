@@ -12,6 +12,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Repository;
 
+import com.lamprino.marketdata.domain.model.AdjustedListingPrices;
 import com.lamprino.marketdata.domain.model.HistoricalListingPrices;
 import com.lamprino.marketdata.domain.model.LatestListingPrice;
 import com.lamprino.marketdata.domain.model.ObservedListingPrice;
@@ -52,9 +53,36 @@ class JdbcListingPriceRepository implements ListingPriceRepository {
     }
 
     @Override
-    public Optional<HistoricalListingPrices> findHistoricalByListingId(UUID listingId, LocalDate from, LocalDate to) {
+    public Optional<AdjustedListingPrices> findAdjustedByListingId(UUID listingId, LocalDate from, LocalDate to) {
+        return listingHeader(listingId).map(header -> new AdjustedListingPrices(
+                listingId, header.instrumentId(), header.currency(), findAdjustedBars(listingId, from, to)));
+    }
+
+    private List<AdjustedListingPrices.Bar> findAdjustedBars(UUID listingId, LocalDate from, LocalDate to) {
+        return jdbcTemplate.query("""
+                select price_date, open, high, low, close, volume, ohlc_adjustment_basis,
+                       volume_treatment, methodology, venue_differences, data_provider_code, retrieved_at
+                from adjusted_price
+                where listing_id = ? and price_date between ? and ?
+                order by price_date
+                """, (rs, rowNum) -> new AdjustedListingPrices.Bar(
+                rs.getObject("price_date", LocalDate.class),
+                rs.getBigDecimal("open"),
+                rs.getBigDecimal("high"),
+                rs.getBigDecimal("low"),
+                rs.getBigDecimal("close"),
+                rs.getBigDecimal("volume"),
+                rs.getString("ohlc_adjustment_basis"),
+                rs.getString("volume_treatment"),
+                rs.getString("methodology"),
+                rs.getString("venue_differences"),
+                rs.getString("data_provider_code"),
+                rs.getObject("retrieved_at", java.time.OffsetDateTime.class)), listingId, from, to);
+    }
+
+    private Optional<ListingPriceHeader> listingHeader(UUID listingId) {
         assertJdbcTemplateAvailable();
-        Optional<ListingPriceHeader> header = jdbcTemplate.query("""
+        return jdbcTemplate.query("""
                 select id as listing_id, financial_instrument_id, currency_code,
                        data_availability, data_availability_reason
                 from listing
@@ -67,8 +95,11 @@ class JdbcListingPriceRepository implements ListingPriceRepository {
                 rs.getString("data_availability_reason")), listingId)
                 .stream()
                 .findFirst();
+    }
 
-        return header.map(value -> new HistoricalListingPrices(
+    @Override
+    public Optional<HistoricalListingPrices> findHistoricalByListingId(UUID listingId, LocalDate from, LocalDate to) {
+        return listingHeader(listingId).map(value -> new HistoricalListingPrices(
                 value.listingId(),
                 value.instrumentId(),
                 value.currency(),

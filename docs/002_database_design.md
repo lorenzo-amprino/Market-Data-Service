@@ -229,6 +229,10 @@ Ingestion upserts may update a provisional record to final for the same `(listin
 
 Latest price endpoints query `observed_price` directly using `(listing_id, price_date desc)` in v1. No separate `latest_price` table is required initially.
 
+### `adjusted_price`
+
+V12 stores one provider-supplied adjusted OHLCV bar per `(listing_id, price_date)` independently of `observed_price`. The Listing supplies trading currency, and `price_date` is its Venue session date, independent of the retrieval timestamp. Each row carries the winning provider, retrieval time, verified OHLC basis, volume treatment, methodology and any known Venue differences. Writers must verify the source conventions before admission (ADR 0007); database checks constrain the supported vocabulary but cannot verify provider claims. No feed is enabled by this migration.
+
 ### `dividend`
 
 Stores cash distributions associated with Financial Instruments.

@@ -4,20 +4,16 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.util.ArrayList;
-import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class DataProviderIngestionService {
-
-    private static final Map<String, Integer> PROVIDER_PRIORITY = Map.of(
-            "yahoo", 0,
-            "alpha_vantage", 1);
 
     private final List<DataProviderAdapter> adapters;
     private final DataProviderIngestionRepository repository;
@@ -27,19 +23,23 @@ public class DataProviderIngestionService {
             List<DataProviderAdapter> adapters,
             DataProviderIngestionRepository repository,
             Clock clock) {
-        this.adapters = adapters.stream()
-                .sorted(Comparator.comparingInt(adapter -> PROVIDER_PRIORITY.getOrDefault(adapter.providerCode(), 100)))
-                .toList();
+        this.adapters = List.copyOf(adapters);
         this.repository = repository;
         this.clock = clock;
     }
 
     @Transactional
-    public DataProviderIngestionReport ingest(List<ProviderDataRequest> requests, Set<IngestionDataType> dataTypes) {
+    public DataProviderIngestionReport ingest(
+            String providerCode, List<ProviderDataRequest> requests, Set<IngestionDataType> dataTypes) {
+        var matches = adapters.stream().filter(adapter -> providerCode.equals(adapter.providerCode())).toList();
+        if (matches.size() != 1) {
+            throw new IllegalArgumentException("Expected one adapter for provider " + providerCode);
+        }
+        var adapter = matches.getFirst();
         List<DataProviderIngestionReport.Winner> winners = new ArrayList<>();
         for (ProviderDataRequest request : requests) {
             for (IngestionDataType dataType : dataTypes) {
-                ingestDataType(request, dataType, winners);
+                ingestDataType(request, dataType, adapter, winners);
             }
         }
         return new DataProviderIngestionReport(List.copyOf(winners));
@@ -48,21 +48,38 @@ public class DataProviderIngestionService {
     private void ingestDataType(
             ProviderDataRequest request,
             IngestionDataType dataType,
+            DataProviderAdapter adapter,
             List<DataProviderIngestionReport.Winner> winners) {
-        for (DataProviderAdapter adapter : adapters) {
-            if (!adapter.supports(dataType)) {
-                continue;
+        if (!adapter.supports(dataType)) {
+            return;
+        }
+        int factCount = switch (dataType) {
+            case OBSERVED_PRICES -> ingestObservedPrices(request, adapter);
+            case DIVIDENDS -> ingestDividends(request, adapter);
+            case CORPORATE_ACTIONS -> ingestCorporateActions(request, adapter);
+        };
+        if (factCount > 0) {
+            winners.add(new DataProviderIngestionReport.Winner(
+                    request.financialInstrumentId(), request.listingId(), dataType, adapter.providerCode(), factCount));
+        }
+    }
+
+    @Transactional
+    public void saveFinalWindow(UUID listingId, String provider, List<LocalDate> dates,
+            List<NormalizedObservedPrice> prices) {
+        validateObservedPrices(prices);
+        var requested = Set.copyOf(dates);
+        var seen = new HashSet<LocalDate>();
+        for (var price : prices) {
+            if (!requested.contains(price.date()) || !seen.add(price.date()) || !provider.equals(price.dataProvider())
+                    || !"final".equals(price.status()) || price.adjustedClose() != null
+                    || price.open() == null || price.high() == null || price.low() == null || price.close() == null
+                    || price.volume() == null) {
+                throw new IllegalArgumentException("Final window returned a duplicate or ineligible OHLCV fact");
             }
-            int factCount = switch (dataType) {
-                case OBSERVED_PRICES -> ingestObservedPrices(request, adapter);
-                case DIVIDENDS -> ingestDividends(request, adapter);
-                case CORPORATE_ACTIONS -> ingestCorporateActions(request, adapter);
-            };
-            if (factCount > 0) {
-                winners.add(new DataProviderIngestionReport.Winner(
-                        request.financialInstrumentId(), request.listingId(), dataType, adapter.providerCode(), factCount));
-                return;
-            }
+        }
+        if (!prices.isEmpty()) {
+            repository.saveObservedPrices(listingId, prices);
         }
     }
 

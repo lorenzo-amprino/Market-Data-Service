@@ -30,29 +30,30 @@ class DataProviderIngestionServiceTests {
     private final Clock clock = Clock.fixed(Instant.parse("2026-06-15T00:00:00Z"), ZoneOffset.UTC);
 
     @Test
-    void triesYahooFinanceBeforeAlphaVantageAndKeepsWinningDataProvenance() {
+    void usesOnlyTheSelectedProviderAndKeepsWinningDataProvenance() {
         FakeAdapter alphaVantage = FakeAdapter.alphaVantage().withPrices(price("alpha_vantage"));
         FakeAdapter yahoo = FakeAdapter.yahoo().withPrices(price("yahoo"));
         DataProviderIngestionService service = new DataProviderIngestionService(
                 List.of(alphaVantage, yahoo), repository, clock);
 
-        DataProviderIngestionReport report = service.ingest(List.of(REQUEST), EnumSet.of(IngestionDataType.OBSERVED_PRICES));
+        DataProviderIngestionReport report = service.ingest(
+                "alpha_vantage", List.of(REQUEST), EnumSet.of(IngestionDataType.OBSERVED_PRICES));
 
-        assertThat(yahoo.calls).containsExactly("OBSERVED_PRICES");
-        assertThat(alphaVantage.calls).isEmpty();
+        assertThat(alphaVantage.calls).containsExactly("OBSERVED_PRICES");
+        assertThat(yahoo.calls).isEmpty();
         assertThat(repository.observedPrices).singleElement().satisfies(savedPrice -> {
-            assertThat(savedPrice.dataProvider()).isEqualTo("yahoo");
+            assertThat(savedPrice.dataProvider()).isEqualTo("alpha_vantage");
             assertThat(savedPrice.retrievedAt()).isEqualTo(RETRIEVED_AT);
         });
         assertThat(report.winners()).singleElement().satisfies(winner -> {
-            assertThat(winner.dataProvider()).isEqualTo("yahoo");
+            assertThat(winner.dataProvider()).isEqualTo("alpha_vantage");
             assertThat(winner.dataType()).isEqualTo(IngestionDataType.OBSERVED_PRICES);
             assertThat(winner.factCount()).isEqualTo(1);
         });
     }
 
     @Test
-    void fallsBackPerItemAndPerDataTypeWithoutMergingProviderFacts() {
+    void leavesMissingFactsUnfilledWhenAnotherProviderHasData() {
         ProviderDataRequest secondRequest = new ProviderDataRequest(
                 UUID.fromString("33333333-3333-3333-3333-333333333333"),
                 UUID.fromString("44444444-4444-4444-4444-444444444444"),
@@ -71,14 +72,15 @@ class DataProviderIngestionServiceTests {
                 List.of(alphaVantage, yahoo), repository, clock);
 
         DataProviderIngestionReport report = service.ingest(
-                List.of(REQUEST, secondRequest),
+                "yahoo", List.of(REQUEST, secondRequest),
                 EnumSet.of(IngestionDataType.OBSERVED_PRICES, IngestionDataType.DIVIDENDS));
 
         assertThat(repository.observedPrices).extracting(NormalizedObservedPrice::dataProvider)
-                .containsExactly("alpha_vantage", "yahoo");
+                .containsExactly("yahoo");
         assertThat(repository.dividends).extracting(NormalizedDividend::dataProvider)
-                .containsExactly("yahoo", "alpha_vantage");
-        assertThat(report.winners()).hasSize(4);
+                .containsExactly("yahoo");
+        assertThat(alphaVantage.calls).isEmpty();
+        assertThat(report.winners()).hasSize(2);
     }
 
     @Test
@@ -123,7 +125,7 @@ class DataProviderIngestionServiceTests {
         FakeAdapter yahoo = FakeAdapter.yahoo().withPrices(invalidPrice);
         DataProviderIngestionService service = new DataProviderIngestionService(List.of(yahoo), repository, clock);
 
-        assertThatThrownBy(() -> service.ingest(List.of(REQUEST), EnumSet.of(IngestionDataType.OBSERVED_PRICES)))
+        assertThatThrownBy(() -> service.ingest("yahoo", List.of(REQUEST), EnumSet.of(IngestionDataType.OBSERVED_PRICES)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining(message);
     }

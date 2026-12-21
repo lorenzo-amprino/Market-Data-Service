@@ -17,12 +17,13 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
+import com.lamprino.marketdata.application.ingestion.ProviderCalls;
 import com.lamprino.marketdata.domain.firds.FirdsReport;
 
 class EsmaFirdsTest {
     private final RestClient.Builder builder = RestClient.builder();
     private final MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
-    private final EsmaFirds source = new EsmaFirds(builder);
+    private final EsmaFirds source = new EsmaFirds(builder, new ProviderCalls(new ProviderCalls.Settings(null)));
 
     @Test
     void missingPartBlocksPublicationOfNewRelease() {

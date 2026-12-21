@@ -2,6 +2,8 @@ package com.lamprino.marketdata.application.ingestion;
 
 import java.time.Clock;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -10,11 +12,14 @@ import com.lamprino.marketdata.domain.firds.FirdsSource;
 
 @Component
 public class FirdsCensusJob {
+    private static final Logger LOG = LoggerFactory.getLogger(FirdsCensusJob.class);
     private final FirdsSource source;
     private final FirdsCensus census;
     private final Clock clock;
+    private final ProviderCalls calls;
 
-    public FirdsCensusJob(FirdsSource source, FirdsCensus census, Clock clock) {
+    public FirdsCensusJob(FirdsSource source, FirdsCensus census, Clock clock, ProviderCalls calls) {
+        this.calls = calls;
         this.source = source;
         this.census = census;
         this.clock = clock;
@@ -22,7 +27,13 @@ public class FirdsCensusJob {
 
     @Scheduled(cron = "${market-data.firds.cron:0 0 6 * * SUN}", zone = "UTC")
     public void run() {
-        var full = source.latest();
-        census.publish(new FirdsCensus.Snapshot(full, clock.instant()), sink -> source.read(full, sink));
+        LOG.info("job=firds_full provider=esma status=started");
+        var full = calls.retry("esma", source::latest);
+        // A streamed transfer can already have emitted rows. Retry outside the publication transaction.
+        calls.retry("esma", () -> {
+            census.publish(new FirdsCensus.Snapshot(full, clock.instant()), sink -> source.read(full, sink));
+            return null;
+        });
+        LOG.info("job=firds_full provider=esma release={} status=finished", full.release());
     }
 }

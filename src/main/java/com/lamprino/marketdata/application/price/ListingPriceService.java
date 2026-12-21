@@ -1,5 +1,6 @@
 package com.lamprino.marketdata.application.price;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.util.Optional;
 import java.util.UUID;
@@ -10,18 +11,25 @@ import com.lamprino.marketdata.domain.model.AdjustedListingPrices;
 import com.lamprino.marketdata.domain.model.HistoricalListingPrices;
 import com.lamprino.marketdata.domain.model.LatestListingPrice;
 import com.lamprino.marketdata.domain.repository.ListingPriceRepository;
+import com.lamprino.marketdata.domain.repository.MarketCalendarRepository;
 
 @Service
 public class ListingPriceService {
 
     private final ListingPriceRepository repository;
+    private final MarketCalendarRepository calendars;
+    private final Clock clock;
 
-    public ListingPriceService(ListingPriceRepository repository) {
+    public ListingPriceService(ListingPriceRepository repository, MarketCalendarRepository calendars, Clock clock) {
         this.repository = repository;
+        this.calendars = calendars;
+        this.clock = clock;
     }
 
     public Optional<LatestListingPrice> latestPrice(UUID listingId, String status) {
-        return repository.findLatestByListingId(listingId, finalOnly(status));
+        return repository.findLatestByListingId(listingId, finalOnly(status))
+                .map(price -> price.hasObservedPrice()
+                        ? price.evaluate(calendars.forListing(listingId, clock.instant())) : price);
     }
 
     public Optional<AdjustedListingPrices> adjustedPrices(UUID listingId, LocalDate from, LocalDate to, String interval) {

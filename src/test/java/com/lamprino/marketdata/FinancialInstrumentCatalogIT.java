@@ -3,7 +3,10 @@ package com.lamprino.marketdata;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -21,6 +24,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.convention.TestBean;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -43,6 +47,13 @@ class FinancialInstrumentCatalogIT {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @TestBean
+    private Clock clock;
+
+    static Clock clock() {
+        return Clock.fixed(Instant.parse("2026-06-02T18:15:00Z"), ZoneOffset.UTC);
+    }
+
     @Autowired
     private UniverseMembershipRepository memberships;
 
@@ -51,6 +62,12 @@ class FinancialInstrumentCatalogIT {
 
     @BeforeEach
     void setUp() {
+        jdbcTemplate.update("delete from market_calendar_day");
+        jdbcTemplate.update("""
+                insert into market_calendar_day values
+                  ('XETR', '2026-06-01', '2026-06-01 07:00Z', '2026-06-01 15:30Z', '2026-06-01 18:30Z'),
+                  ('XETR', '2026-06-02', '2026-06-02 07:00Z', '2026-06-02 15:30Z', '2026-06-02 18:30Z')
+                """);
         jdbcTemplate.update("delete from adjusted_price");
         jdbcTemplate.update("delete from observed_price");
         jdbcTemplate.update("delete from dividend");
@@ -340,6 +357,45 @@ class FinancialInstrumentCatalogIT {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
         Map<?, ?> error = (Map<?, ?>) response.getBody().get("error");
         assertThat(error.get("code")).isEqualTo("instrument_not_found");
+    }
+
+    @Test
+    void missingVenueCalendarCannotValidateASavedPrice() {
+        insertObservedPrice("2026-06-01", "final", "8.10", "8.20", "8.05", "8.18", "8.12", "1200000",
+                OffsetDateTime.parse("2026-06-01T18:10:00Z"));
+        jdbcTemplate.update("update venue set calendar_code = 'UNKNOWN'");
+        ResponseEntity<Map> response = restTemplate.getForEntity("/listings/{id}/prices/latest", Map.class, listingId);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).containsEntry("price", null).containsEntry("close", null)
+                .containsEntry("data_availability", "unavailable")
+                .containsEntry("data_availability_reason", "market_calendar_unavailable");
+    }
+
+    @Test
+    void olderFinalExpiresAtPublicationRegardlessOfEnrollmentAndAFailedRefresh() {
+        insertObservedPrice("2026-06-01", "final", "8.10", "8.20", "8.05", "8.18", "8.12", "1200000",
+                OffsetDateTime.parse("2026-06-01T18:10:00Z"));
+        String path = "/listings/{id}/prices/latest?status=final";
+        for (boolean enrolled : new boolean[] {true, false}) {
+            jdbcTemplate.update("""
+                    update listing set universe_member = ?, data_availability = 'unavailable',
+                        data_availability_reason = 'provider_unavailable' where id = ?
+                    """, enrolled, listingId);
+            jdbcTemplate.update("""
+                    update market_calendar_day set final_expected_at = '2026-06-02 18:15:01Z'
+                    where session_date = '2026-06-02'
+                    """);
+            assertThat(restTemplate.getForObject(path, Map.class, listingId))
+                    .containsEntry("price", 8.18).containsEntry("data_availability", "available")
+                    .containsEntry("data_availability_reason", null);
+            jdbcTemplate.update("""
+                    update market_calendar_day set final_expected_at = '2026-06-02 18:15:00Z'
+                    where session_date = '2026-06-02'
+                    """);
+            assertThat(restTemplate.getForObject(path, Map.class, listingId))
+                    .containsEntry("price", null).containsEntry("close", null)
+                    .containsEntry("data_availability", "stale");
+        }
     }
 
     @Test
@@ -918,6 +974,27 @@ class FinancialInstrumentCatalogIT {
                 path + "?from=2026-06-01&to=2026-06-03", Map.class, id);
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat((Iterable<?>) response.getBody().get("items")).hasSize(1);
+    }
+
+    @Test
+    void referenceMetadataToleratesSevenDaysIndependentOfEnrollment() {
+        jdbcTemplate.update("update financial_instrument set cfi_group = 'CE' where id = ?", instrumentId);
+        jdbcTemplate.update("""
+                insert into etf_metadata (financial_instrument_id, fund_manager, retrieved_at, created_at, updated_at)
+                values (?, 'Manager', '2026-05-26 18:15Z', now(), now())
+                """, instrumentId);
+        String path = "/instruments/{id}";
+        assertThat(restTemplate.getForObject(path, Map.class, instrumentId))
+                .containsEntry("data_availability", "available");
+        jdbcTemplate.update("update etf_metadata set retrieved_at = retrieved_at - interval '1 second'");
+        for (boolean enrolled : new boolean[] {true, false}) {
+            jdbcTemplate.update("update financial_instrument set universe_member = ? where id = ?", enrolled, instrumentId);
+            assertThat(restTemplate.getForObject(path, Map.class, instrumentId))
+                    .containsEntry("cfi_group", "CE")
+                    .containsEntry("data_availability", "stale")
+                    .containsEntry("data_availability_reason", "stale_metadata")
+                    .containsEntry("metadata", null);
+        }
     }
 
     @Test

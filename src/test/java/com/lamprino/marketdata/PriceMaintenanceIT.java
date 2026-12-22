@@ -29,6 +29,7 @@ import com.lamprino.marketdata.application.ingestion.NormalizedObservedPrice;
 import com.lamprino.marketdata.application.ingestion.QualifiedDelayedTradeFeed;
 import com.lamprino.marketdata.application.ingestion.QualifiedFinalFeed;
 import com.lamprino.marketdata.domain.repository.ListingPriceRepository;
+import com.lamprino.marketdata.domain.repository.CurrentPriceRepository;
 import com.lamprino.marketdata.domain.repository.UniverseMembershipRepository;
 
 @Testcontainers
@@ -45,6 +46,7 @@ class PriceMaintenanceIT {
     @Autowired ListingPriceMaintenance jobs;
     @Autowired UniverseMembershipRepository membership;
     @Autowired ListingPriceRepository prices;
+    @Autowired CurrentPriceRepository current;
     @Autowired TestRestTemplate http;
     @Autowired JdbcTemplate jdbc;
 
@@ -137,6 +139,47 @@ class PriceMaintenanceIT {
         assertThat(requests).containsExactly(List.of(latest), List.of(oldest, recent), List.of(oldest, recent));
         assertThat(prices.findHistoricalByListingId(listing, oldest, latest).orElseThrow().items())
                 .extracting("date").containsExactly(oldest, recent, latest);
+    }
+
+    @Test
+    void prioritizesAFinalThatBecomesDueBetweenHistoricalWindows() {
+        var next = latest.plusDays(1);
+        var feed = new Fixture() {
+            @Override
+            public Plan plan(UUID id, Instant now) {
+                return new Plan(requests.contains(List.of(recent)) ? next : latest,
+                        List.of(List.of(recent), List.of(oldest)));
+            }
+        };
+        feed.unavailable = false;
+        jobs.runFinal(feed);
+        assertThat(requests).containsExactly(List.of(latest), List.of(recent), List.of(next), List.of(oldest));
+    }
+
+    @Test
+    void recordsQualifiedFactOutcomesIndependentlyAndClearsAFailureOnSuccess() {
+        jobs.runFinal(new Fixture() {
+            @Override
+            public List<NormalizedObservedPrice> fetch(UUID id, List<LocalDate> dates) {
+                throw new ResourceAccessException("provider offline");
+            }
+        });
+        assertThat(current.findMaintenanceState(listing, "final_close")).contains("provider_unavailable");
+        assertThat(current.findMaintenanceState(listing, "delayed_trade")).isEmpty();
+
+        jobs.runDelayed(new QualifiedDelayedTradeFeed() {
+            public String providerCode() { return "fixture"; }
+            public String cron() { return "0 */20 * * * *"; }
+            public boolean supports(UUID id) { return id.equals(listing); }
+            public void refresh(UUID id, Instant now) { }
+        });
+        assertThat(current.findMaintenanceState(listing, "delayed_trade")).contains("maintained");
+        assertThat(current.findMaintenanceState(listing, "final_close")).contains("provider_unavailable");
+
+        var available = new Fixture();
+        available.unavailable = false;
+        jobs.runFinal(available);
+        assertThat(current.findMaintenanceState(listing, "final_close")).contains("maintained");
     }
 
     @Test

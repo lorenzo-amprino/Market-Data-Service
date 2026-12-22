@@ -103,13 +103,13 @@ Recuperare dati anagrafici.
 
 ## RF-05
 
-Recuperare dividendi.
+Esporre i dividendi già memorizzati. Refresh e backfill sono rinviati.
 
 ---
 
 ## RF-06
 
-Recuperare corporate actions.
+Esporre le corporate actions già memorizzate. Refresh e backfill sono rinviati.
 
 * split
 * reverse split
@@ -121,19 +121,7 @@ Recuperare corporate actions.
 
 ## Prezzi
 
-Aggiornamento periodico, indicativamente:
-
-```text
-ogni 6 ore
-```
-
-oppure
-
-```text
-4 volte al giorno
-```
-
-La frequenza non è un vincolo rigido: il servizio può aggiornare i prezzi più spesso quando provider, costi e rate limit lo consentono.
+Le nuove chiusure Final vengono acquisite dopo la seduta secondo la finestra di pubblicazione qualificata. L'ultimo scambio differito ha un job separato, con cadenza definita per feed.
 
 Il real-time non è necessario per i casi d'uso v1.
 
@@ -141,61 +129,13 @@ Il real-time non è necessario per i casi d'uso v1.
 
 ## Dati anagrafici
 
-Aggiornamento:
-
-```text
-1 volta al giorno
-```
-
----
-
-## Corporate actions
-
-Aggiornamento:
-
-```text
-1 volta al giorno
-```
+Il censimento ESMA FIRDS della categoria C è settimanale. La manutenzione anagrafica riguarda gli strumenti iscritti alla Universe; per gli strumenti fuori FIRDS richiede una fonte qualificata.
 
 ---
 
 # 6. Data Provider supportati
 
-## Priorità 1
-
-Yahoo Finance
-
-Vantaggi:
-
-* gratuito
-* copertura globale
-* ETF
-* bond
-* dividendi
-
----
-
-## Priorità 2
-
-Alpha Vantage
-
-Fallback provider.
-
----
-
-## Priorità 3
-
-Polygon
-
-Versione premium futura.
-
----
-
-## Priorità 4
-
-Financial Modeling Prep
-
-Data Provider alternativo.
+ESMA FIRDS alimenta il censimento e la classificazione degli strumenti, mentre l'ammissione delle Listing richiede un'attestazione qualificata della stessa linea. Ogni canale prezzi va qualificato separatamente per il fatto e per il perimetro di Listing supportato. Non è stato approvato un ordine di provider o un fallback.
 
 ---
 
@@ -619,8 +559,8 @@ In v1 il servizio non importa un catalogo globale di tutti gli strumenti investi
 
 L'appartenenza alla Universe esiste sia a livello Financial Instrument sia a livello Listing:
 
-* Financial Instrument nella Universe: refresh di metadata, dividends e corporate actions.
-* Listing nella Universe: refresh degli observed prices.
+* Financial Instrument nella Universe: manutenzione anagrafica.
+* Listing nella Universe: refresh e backfill delle barre Final e refresh dell'ultimo scambio differito, nei perimetri qualificati.
 
 Una Listing non dovrebbe essere nella Universe se il suo Financial Instrument non esiste, ma non tutte le Listing di uno strumento finanziario devono essere mantenute.
 
@@ -628,52 +568,9 @@ La Data Availability descrive se esistono dati utilizzabili e sufficientemente f
 
 ---
 
-## Daily Sync
-
-Ore:
-
-```text
-02:00 UTC
-```
-
-Operazioni:
-
-* nuovi strumenti finanziari nella Universe
-* metadata
-
----
-
 ## Backfill
 
-Quando una Listing entra nella Universe, il servizio effettua un backfill predefinito degli observed prices giornalieri degli ultimi 5 anni.
-
-Quando un Financial Instrument entra nella Universe, il servizio effettua un backfill predefinito di dividends e corporate actions degli ultimi 5 anni.
-
-Se il Data Provider dispone di meno storico, viene memorizzato lo storico disponibile. Backfill più estesi possono essere richiesti tramite workflow admin espliciti.
-
----
-
-## Price Sync
-
-Frequenza indicativa:
-
-```text
-ogni 6 ore o più spesso, quando possibile
-```
-
-Operazioni:
-
-* aggiornamento prezzi
-
----
-
-## Dividend Sync
-
-Ogni:
-
-```text
-24 ore
-```
+Per una Listing iscritta, il recupero asincrono procede per finestre fino al dato giornaliero Final non aggiustato più antico compatibile con la copertura della fonte qualificata. Le nuove chiusure hanno precedenza; la disiscrizione ferma le richieste future e conserva quanto già salvato.
 
 ---
 
@@ -686,10 +583,8 @@ Le regole di staleness sono definite per tipo di dato.
 Default v1:
 
 * Market Calendars: calcolati tramite libreria o dataset statico, con override manuali per festività o giornate di trading speciali.
-* Latest Price: stale se più vecchio dell'ultimo giorno di mercato completato atteso per il calendario della listing, oppure se non esiste una sync riuscita entro la tolleranza configurata.
+* Latest Price: usa le sedute del Market Calendar della Listing. Una barra Final è eleggibile dopo la chiusura; il Final precedente resta utilizzabile fino alla prossima scadenza di pubblicazione.
 * Metadata: stale se non aggiornati da più di 7 giorni.
-* Dividends: stale se non aggiornati da più di 7 giorni.
-* Corporate Actions: stale se non aggiornate da più di 7 giorni.
 
 Ogni record deve essere validato.
 
@@ -721,19 +616,7 @@ Metadata: 24 ore
 
 # 19. Gestione errori
 
-La fallback strategy è definita per tipo di dato e per singolo item.
-
-Per ogni tipo di dato, il servizio mantiene una priorità ordinata di Data Provider, ad esempio:
-
-```text
-Yahoo
-    ↓
-Alpha Vantage
-    ↓
-FMP
-```
-
-Durante l'ingestion, se il Data Provider preferito fallisce o non restituisce un item specifico, il servizio prova il Data Provider successivo per quell'item. In v1 il servizio non fonde valori conflittuali provenienti da provider diversi.
+Le richieste di ingestione transitorie possono essere ritentate con backoff e limiti per provider. Un eventuale fallback va prima qualificato per lo stesso fatto, Listing, valuta e seduta; si conserva un solo valore verificato per fatto.
 
 Ogni record normalizzato deve conservare il Data Provider da cui deriva.
 
@@ -779,6 +662,6 @@ Supporto:
 
 Tutti i servizi applicativi devono utilizzare esclusivamente il Market Data Service.
 
-Nessun servizio deve interrogare direttamente Yahoo Finance, Alpha Vantage o altri provider esterni.
+Nessun servizio consumer deve interrogare direttamente i provider esterni.
 
 Il Market Data Service rappresenta la singola fonte di verità (Single Source of Truth) dell'intera piattaforma.

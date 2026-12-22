@@ -210,7 +210,7 @@ Response:
 PUT /instruments/{instrument_id}/universe-membership
 ```
 
-Set reference-data maintenance for an existing Financial Instrument, including one acquired outside FIRDS. FIRDS admission enables this membership automatically. Listing membership is independent. Dividend and Corporate Action maintenance is deferred.
+Set reference-data maintenance for an existing Financial Instrument, including one acquired outside FIRDS. New FIRDS admissions enable this membership automatically. Subsequent FIRDS classification and Listing reconciliation respect the instrument's membership. For instruments outside FIRDS, a separately qualified source can refresh name and status through a verified Provider Identifier. Listing membership is independent. Dividend and Corporate Action maintenance is deferred.
 
 Both membership PUTs require a boolean `member`. They return the resulting membership and unchanged Data Availability. `maintenance_data_types` describes the scope controlled by the flag; when false, no automatic work is authorized. Membership changes preserve saved data. Neither PUT returns or creates legacy backfill requests.
 
@@ -428,7 +428,7 @@ Known Listings always return both blocks. If a usable value exists, a failed ref
 GET /listings/{listing_id}/prices/latest?status={status}
 ```
 
-Returns the freshest available daily Observed Price for a Listing. By default, the endpoint may return a provisional or final price. If `status=final`, it returns the latest final price only.
+Returns the freshest eligible daily Observed Price for a Listing. Eligibility requires a verified session that has begun for a Provisional price and a verified session that has closed for a Final price. If `status=final`, it considers only Final prices.
 
 The Listing's Venue calendar determines freshness ([ADR 0014](adr/0014-use-market-calendars-for-price-freshness.md)). A new session starts at its opening instant. A previous Final remains usable through closures and the publication delay. At the deadline the older observation becomes `stale` with null price and OHLCV. When calendar coverage cannot establish freshness, the result is `unavailable` with `market_calendar_unavailable`. These responses use HTTP `200` and leave saved history intact. Enrollment and failed refreshes do not invalidate usable observations.
 
@@ -602,40 +602,6 @@ Response:
 
 Missing instrument returns `404` with `instrument_not_found`.
 
-### Get Data Availability
-
-```http
-GET /instruments/{instrument_id}/data-availability
-GET /listings/{listing_id}/data-availability
-```
-
-Returns granular Data Availability for a known Financial Instrument or Listing. This endpoint is useful when consumers need to explain stale or unavailable data by category.
-
-Response:
-
-```json
-{
-  "subject_type": "financial_instrument",
-  "subject_id": "uuid",
-  "items": [
-    {
-      "data_type": "metadata",
-      "status": "available",
-      "reason": null,
-      "checked_at": "2026-06-01T08:00:00Z"
-    },
-    {
-      "data_type": "latest_price",
-      "status": "stale",
-      "reason": "older_than_expected_market_day",
-      "checked_at": "2026-06-01T08:00:00Z"
-    }
-  ]
-}
-```
-
-Missing subject returns `404` with `instrument_not_found` or `listing_not_found`.
-
 ## Status code summary
 
 - `200 OK`: successful synchronous read, including empty search results or unavailable data for an existing resource.
@@ -648,4 +614,4 @@ Missing subject returns `404` with `instrument_not_found` or `listing_not_found`
 
 ## V1 exclusions
 
-The v1 API does not expose FX conversion, realtime quotes, intraday bars, adjusted OHLCV calculated by the service, bond analytics, or direct provider pass-through data as canonical market data.
+The v1 API does not expose generic Data Availability endpoints, FX conversion, realtime quotes, intraday bars, adjusted OHLCV calculated by the service, bond analytics, or direct provider pass-through data as canonical market data.

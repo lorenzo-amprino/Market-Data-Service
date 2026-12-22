@@ -151,6 +151,43 @@ class FirdsListingReconciliationIT {
     }
 
     @Test
+    void rejectsWhitespaceAroundCanonicallyAttestedVenueAndSymbolOnAdmissionAndCorrection() {
+        var original = line("A", "ETFP", ETFP, "WORLD", "EUR", null);
+        var dirtySymbol = line("B", "ETFP", ETFP, "WORLD\u00A0", "EUR", null);
+        var dirtyVenue = new FirdsListingEvidence.Venue(" ETFP", "ETFplus", "Europe/Rome", "ETFPLUS");
+        var dirtyAlias = line("C", "ETFP", dirtyVenue, "ALIAS", "EUR", "official-venue-alias-document");
+        var dirtyCorrection = change("A", " RENAMED", "EUR", FirdsListingEvidence.LineChange.CORRECTION, 1);
+        reconciliation.reconcile(RELEASE, RETRIEVED, List.of(original, dirtySymbol, dirtyAlias, dirtyCorrection),
+                List.of(), List.of());
+
+        var instrument = catalog.findByIsin(ISIN).orElseThrow().instrument().instrumentId();
+        assertThat(catalog.findListingsByInstrumentId(instrument)).extracting(listing -> listing.symbol())
+                .containsExactly("WORLD");
+    }
+
+    @Test
+    void appliesPreviouslyQualifiedFutureRenameAndNewEvidenceDespiteALaterConflictingCfi() {
+        var original = line("A", "ETFP", ETFP, "WORLD", "EUR", null);
+        var scheduled = change("A", "RENAMED", "EUR", FirdsListingEvidence.LineChange.RENAME, 10);
+        reconciliation.reconcile(RELEASE, RETRIEVED, List.of(original, scheduled), List.of(), List.of());
+        var id = catalog.findByVenueCodeAndSymbol("ETFP", "WORLD").orElseThrow().listing().listingId();
+
+        var later = RELEASE.plusWeeks(1);
+        var laterRetrieval = RETRIEVED.plusSeconds(10 * 86400);
+        census.publish(new FirdsCensus.Snapshot(new FirdsFull(later, List.of("next.zip")), laterRetrieval), sink -> {
+            sink.accept(new FirdsReport(ISIN, "World", "CEOGES", "ETFP", "XOFF"));
+            sink.accept(new FirdsReport(ISIN, "World", "CIOIES", "XMIL", "ETFP"));
+        });
+        reconciliation.reconcile(later, laterRetrieval,
+                List.of(line("B", "XMIL", XMIL, "WORLD", "EUR", null)), List.of(), List.of());
+
+        assertThat(catalog.findByVenueCodeAndSymbol("ETFP", "RENAMED").orElseThrow().listing().listingId())
+                .isEqualTo(id);
+        assertThat(catalog.findByVenueCodeAndSymbol("XMIL", "WORLD").orElseThrow().instrument().cfiGroup())
+                .isEqualTo("CE");
+    }
+
+    @Test
     void doesNotApplyABackdatedRenameOverALaterVerifiedSnapshot() {
         var current = line("A", "ETFP", ETFP, "WORLD", "EUR", null);
         reconciliation.reconcile(RELEASE, RETRIEVED, List.of(current), List.of(), List.of());
@@ -216,6 +253,14 @@ class FirdsListingReconciliationIT {
     }
 
     @Test
+    void treatsSameDayDesignationAndRevocationFromOneAuthorityAsConflicting() {
+        reconciliation.reconcile(RELEASE, RETRIEVED, List.of(line("A", "ETFP", ETFP, "WORLD", "EUR", null)),
+                List.of(), List.of(primary("issuer", "A", 1), primary("issuer", null, 1)));
+
+        assertPrimary();
+    }
+
+    @Test
     void retainsConflictingPrimaryEvidenceUntilAnEffectiveRevocationOrReplacement() {
         var first = line("A", "ETFP", ETFP, "WORLD", "EUR", null);
         var second = line("B", "XMIL", XMIL, "WORLD", "EUR", null);
@@ -270,7 +315,7 @@ class FirdsListingReconciliationIT {
                 return true;
             }
 
-            public Evidence verify(FirdsCensus.Snapshot snapshot, FirdsCensus.Reports reports) {
+            public FirdsListingEvidence.Batch verify(FirdsCensus.Snapshot snapshot, FirdsCensus.Reports reports) {
                 assertThat(snapshot.full()).isEqualTo(full);
                 var published = new ArrayList<FirdsReport>();
                 reports.transferTo(published::add);
@@ -279,7 +324,7 @@ class FirdsListingReconciliationIT {
                 var evidence = new FirdsListingEvidence.Line(isin, "XMIL", XMIL, "XMIL/yuexiu", "YUE", "EUR",
                         "active", null, FirdsListingEvidence.LineChange.SNAPSHOT,
                         new FirdsListingEvidence.Proof("fixture", "official-line", laterRetrieval, null));
-                return new Evidence(List.of(evidence), List.of(), List.of());
+                return new FirdsListingEvidence.Batch(List.of(evidence), List.of(), List.of());
             }
         };
         var clock = Clock.fixed(laterRetrieval, ZoneOffset.UTC);

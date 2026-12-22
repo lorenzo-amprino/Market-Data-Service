@@ -29,21 +29,88 @@ public class JdbcFirdsCensus implements FirdsCensus {
     @Override
     @Transactional
     public void publish(Snapshot snapshot, Reports reports) {
-        var full = snapshot.full();
-        int inserted = jdbc.update("""
-                insert into firds_full (release_date, sources, retrieved_at)
-                values (?, ?, ?) on conflict (release_date) do nothing
-                """, full.release(), full.sources().toArray(String[]::new), Timestamp.from(snapshot.retrievedAt()));
-        if (inserted == 0) {
+        if (!insertFull(snapshot)) {
             return;
         }
-        var batch = new ReportBatch(full.release());
+        transfer(reports, new ReportBatch(snapshot.full().release(), null));
+        reconcileClassification(snapshot.full().release());
+    }
+
+    @Override
+    @Transactional
+    public void stagePart(FirdsFull full, int partNumber, Reports reports) {
+        if (partNumber < 1 || partNumber > full.sources().size()) {
+            throw new IllegalArgumentException("Invalid FIRDS archive part");
+        }
+        if (!lockUnpublishedImport(full)) {
+            return;
+        }
+        int inserted = jdbc.update("""
+                insert into firds_full_import_part (release_date, part_number)
+                values (?, ?) on conflict do nothing
+                """, full.release(), partNumber);
+        if (inserted != 0) {
+            transfer(reports, new ReportBatch(full.release(), partNumber));
+        }
+    }
+
+    @Override
+    @Transactional
+    public void publishStaged(Snapshot snapshot) {
+        FirdsFull full = snapshot.full();
+        if (!lockUnpublishedImport(full)) {
+            return;
+        }
+        int count = jdbc.queryForObject("select count(*) from firds_full_import_part where release_date = ?",
+                Integer.class, full.release());
+        if (count != full.sources().size()) {
+            throw new IllegalStateException("Incomplete FIRDS release " + full.release());
+        }
+        if (insertFull(snapshot)) {
+            jdbc.update("""
+                    insert into firds_report (release_date, report_number, isin, reported_name, cfi,
+                                              trading_mic, technical_mic)
+                    select release_date, row_number() over (order by part_number, report_number),
+                           isin, reported_name, cfi, trading_mic, technical_mic
+                    from firds_full_import_report where release_date = ?
+                    """, full.release());
+            reconcileClassification(full.release());
+        }
+        jdbc.update("delete from firds_full_import where release_date = ?", full.release());
+    }
+
+    private boolean lockUnpublishedImport(FirdsFull full) {
+        jdbc.update("""
+                insert into firds_full_import (release_date, sources) values (?, ?) on conflict do nothing
+                """, full.release(), full.sources().toArray(String[]::new));
+        var sources = jdbc.queryForObject("""
+                select sources from firds_full_import where release_date = ? for update
+                """, (rs, row) -> List.of((String[]) rs.getArray(1).getArray()), full.release());
+        if (Boolean.TRUE.equals(jdbc.queryForObject("select exists(select from firds_full where release_date = ?)",
+                Boolean.class, full.release()))) {
+            jdbc.update("delete from firds_full_import where release_date = ?", full.release());
+            return false;
+        }
+        if (!full.sources().equals(sources)) {
+            throw new IllegalStateException("FIRDS archive manifest changed for " + full.release());
+        }
+        return true;
+    }
+
+    private boolean insertFull(Snapshot snapshot) {
+        var full = snapshot.full();
+        return jdbc.update("""
+                insert into firds_full (release_date, sources, retrieved_at)
+                values (?, ?, ?) on conflict (release_date) do nothing
+                """, full.release(), full.sources().toArray(String[]::new), Timestamp.from(snapshot.retrievedAt())) != 0;
+    }
+
+    private void transfer(Reports reports, ReportBatch batch) {
         reports.transferTo(batch);
         batch.flush();
         if (batch.count == 0) {
-            throw new IllegalStateException("Empty FIRDS release");
+            throw new IllegalStateException("Empty FIRDS archive");
         }
-        reconcileClassification(full.release());
     }
 
     private void reconcileClassification(LocalDate release) {
@@ -79,8 +146,9 @@ public class JdbcFirdsCensus implements FirdsCensus {
                     cfi_group = excluded.cfi_group,
                     classification_release = excluded.classification_release,
                     updated_at = excluded.updated_at
-                where instrument.classification_release is null
-                   or instrument.classification_release < excluded.classification_release
+                where instrument.universe_member
+                  and (instrument.classification_release is null
+                       or instrument.classification_release < excluded.classification_release)
                 """, release, release);
     }
 
@@ -95,12 +163,26 @@ public class JdbcFirdsCensus implements FirdsCensus {
     @Override
     @Transactional(readOnly = true)
     public void read(LocalDate release, Consumer<FirdsReport> sink) {
+        readReports(release, sink, false);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public void readForReferenceMaintenance(LocalDate release, Consumer<FirdsReport> sink) {
+        readReports(release, sink, true);
+    }
+
+    private void readReports(LocalDate release, Consumer<FirdsReport> sink, boolean enrolledOnly) {
         jdbc.query(connection -> {
             var statement = connection.prepareStatement("""
-                    select isin, reported_name, cfi, trading_mic, technical_mic
-                    from firds_report where release_date = ? order by isin, trading_mic, report_number
+                    select r.isin, r.reported_name, r.cfi, r.trading_mic, r.technical_mic
+                    from firds_report r where r.release_date = ?
+                      and (not ? or exists (select from financial_instrument i where i.isin = r.isin
+                                            and i.classification_release is not null and i.universe_member))
+                    order by r.isin, r.trading_mic, r.report_number
                     """);
             statement.setObject(1, release);
+            statement.setBoolean(2, enrolledOnly);
             statement.setFetchSize(BATCH_SIZE);
             return statement;
         }, (RowCallbackHandler) rs -> sink.accept(new FirdsReport(
@@ -109,17 +191,25 @@ public class JdbcFirdsCensus implements FirdsCensus {
 
     private class ReportBatch implements Consumer<FirdsReport> {
         private final LocalDate release;
+        private final Integer part;
         private final List<Object[]> rows = new ArrayList<>(BATCH_SIZE);
         private long count;
 
-        ReportBatch(LocalDate release) {
+        ReportBatch(LocalDate release, Integer part) {
             this.release = release;
+            this.part = part;
         }
 
         @Override
         public void accept(FirdsReport report) {
-            rows.add(new Object[] { release, ++count, report.isin(), report.reportedName(),
-                    report.cfi(), report.tradingMic(), report.technicalMic() });
+            ++count;
+            if (part == null) {
+                rows.add(new Object[] { release, count, report.isin(), report.reportedName(),
+                        report.cfi(), report.tradingMic(), report.technicalMic() });
+            } else {
+                rows.add(new Object[] { release, part, count, report.isin(), report.reportedName(),
+                        report.cfi(), report.tradingMic(), report.technicalMic() });
+            }
             if (rows.size() == BATCH_SIZE) {
                 flush();
             }
@@ -127,9 +217,12 @@ public class JdbcFirdsCensus implements FirdsCensus {
 
         void flush() {
             if (!rows.isEmpty()) {
-                jdbc.batchUpdate("""
+                jdbc.batchUpdate(part == null ? """
                         insert into firds_report (release_date, report_number, isin, reported_name,
                             cfi, trading_mic, technical_mic) values (?, ?, ?, ?, ?, ?, ?)
+                        """ : """
+                        insert into firds_full_import_report (release_date, part_number, report_number, isin, reported_name,
+                            cfi, trading_mic, technical_mic) values (?, ?, ?, ?, ?, ?, ?, ?)
                         """, rows);
                 rows.clear();
             }

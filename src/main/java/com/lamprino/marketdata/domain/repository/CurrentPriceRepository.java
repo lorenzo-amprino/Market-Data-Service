@@ -21,4 +21,6 @@ public interface CurrentPriceRepository {
     Optional<Value> findFinalClose(UUID listingId, LocalDate lastCompleted, LocalDate expectedFinal);
 
     Optional<String> findMaintenanceState(UUID listingId, String fact);
+
+    void recordMaintenance(UUID listingId, String fact, boolean succeeded);
 }

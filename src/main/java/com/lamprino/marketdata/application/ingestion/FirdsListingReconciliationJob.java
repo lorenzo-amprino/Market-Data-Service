@@ -7,9 +7,7 @@ import java.util.List;
 import org.springframework.stereotype.Component;
 
 import com.lamprino.marketdata.domain.firds.FirdsCensus;
-import com.lamprino.marketdata.domain.firds.FirdsListingEvidence.Lifecycle;
-import com.lamprino.marketdata.domain.firds.FirdsListingEvidence.Line;
-import com.lamprino.marketdata.domain.firds.FirdsListingEvidence.Primary;
+import com.lamprino.marketdata.domain.firds.FirdsListingEvidence.Batch;
 import com.lamprino.marketdata.domain.firds.FirdsListingReconciliation;
 
 @Component
@@ -31,22 +29,15 @@ public class FirdsListingReconciliationJob {
 
     void run() {
         var enabled = sources.stream().filter(QualifiedFirdsListingSource::enabled).toList();
-        if (enabled.isEmpty()) {
-            return;
-        }
         census.latest().ifPresent(full -> {
             var release = full.full().release();
-            var lines = new ArrayList<Line>();
-            var lifecycle = new ArrayList<Lifecycle>();
-            var primary = new ArrayList<Primary>();
+            var batches = new ArrayList<Batch>();
             for (var source : enabled) {
                 var evidence = calls.request(source.providerCode(),
-                        () -> source.verify(full, sink -> census.read(release, sink)));
-                lines.addAll(evidence.lines());
-                lifecycle.addAll(evidence.lifecycle());
-                primary.addAll(evidence.primary());
+                        () -> source.verify(full, sink -> census.readForReferenceMaintenance(release, sink)));
+                batches.add(evidence);
             }
-            reconciliation.reconcile(release, clock.instant(), lines, lifecycle, primary);
+            reconciliation.reconcile(release, clock.instant(), batches);
         });
     }
 }

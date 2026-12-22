@@ -94,4 +94,13 @@ class JdbcCurrentPriceRepository implements CurrentPriceRepository {
                 select state from current_price_maintenance where listing_id = ? and fact = ?
                 """, (rs, row) -> rs.getString("state"), listingId, fact).stream().findFirst();
     }
+
+    @Override
+    public void recordMaintenance(UUID listingId, String fact, boolean succeeded) {
+        jdbc.getObject().update("""
+                insert into current_price_maintenance (listing_id, fact, state)
+                select id, ?, ? from listing where id = ? and universe_member for update
+                on conflict (listing_id, fact) do update set state = excluded.state
+                """, fact, succeeded ? "maintained" : "provider_unavailable", listingId);
+    }
 }

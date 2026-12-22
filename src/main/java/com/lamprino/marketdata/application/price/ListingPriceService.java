@@ -6,6 +6,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.lamprino.marketdata.domain.model.AdjustedListingPrices;
 import com.lamprino.marketdata.domain.model.HistoricalListingPrices;
@@ -26,10 +28,13 @@ public class ListingPriceService {
         this.clock = clock;
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Optional<LatestListingPrice> latestPrice(UUID listingId, String status) {
-        return repository.findLatestByListingId(listingId, finalOnly(status))
-                .map(price -> price.hasObservedPrice()
-                        ? price.evaluate(calendars.forListing(listingId, clock.instant())) : price);
+        boolean finalOnly = finalOnly(status);
+        var now = clock.instant();
+        var calendar = calendars.forListing(listingId, now);
+        return repository.findLatestByListingId(listingId, finalOnly, calendar, now)
+                .map(price -> price.hasObservedPrice() ? price.evaluate(calendar) : price);
     }
 
     public Optional<AdjustedListingPrices> adjustedPrices(UUID listingId, LocalDate from, LocalDate to, String interval) {

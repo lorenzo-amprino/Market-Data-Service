@@ -13,6 +13,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.lamprino.marketdata.domain.firds.FirdsListingEvidence.Batch;
 import com.lamprino.marketdata.domain.firds.FirdsListingEvidence.Lifecycle;
 import com.lamprino.marketdata.domain.firds.FirdsListingEvidence.Line;
 import com.lamprino.marketdata.domain.firds.FirdsListingEvidence.Primary;
@@ -30,27 +31,28 @@ class JdbcFirdsListingReconciliation implements FirdsListingReconciliation {
 
     @Override
     @Transactional
-    public void reconcile(LocalDate release, Instant asOf, List<Line> lines, List<Lifecycle> lifecycle,
-            List<Primary> primary) {
+    public void reconcile(LocalDate release, Instant asOf, List<Batch> evidence) {
         if (!db.sql("select exists(select from firds_full where release_date = ?)").param(release)
                 .query(Boolean.class).single()) {
             return;
         }
         jdbc.execute("lock table firds_listing_line in share row exclusive mode");
-        storeLines(release, lines);
-        storeLifecycle(release, lifecycle);
-        storePrimary(release, primary);
+        for (var batch : evidence) {
+            storeLines(release, batch.lines());
+            storeLifecycle(release, batch.lifecycle());
+            storePrimary(release, batch.primary());
+        }
         // Acquisition locks the instrument before writing a Listing. Use the same order here, then
         // keep the lookup collision checks stable while applying the local decisions.
         db.sql("""
-                select i.id from financial_instrument i where i.classification_release = :release
-                  and exists (select from firds_listing_line_evidence e
-                              where e.release_date = :release and e.complete and e.isin = i.isin)
-                order by i.id for key share
-                """).param("release", release).query(UUID.class).list();
+                select i.id from financial_instrument i where i.classification_release is not null
+                  and (exists (select from firds_listing_line_evidence e where e.isin = i.isin and e.complete)
+                       or exists (select from firds_listing_primary_evidence e where e.isin = i.isin))
+                order by i.id for no key update
+                """).query(UUID.class).list();
         jdbc.execute("lock table listing in share row exclusive mode");
         LocalDate today = asOf.atOffset(ZoneOffset.UTC).toLocalDate();
-        applyLines(release, today, asOf);
+        applyLines(today, asOf);
         applyLifecycle(today, asOf);
         applyPrimary(today, asOf);
     }
@@ -76,16 +78,17 @@ class JdbcFirdsListingReconciliation implements FirdsListingReconciliation {
         });
     }
 
-    private void applyLines(LocalDate release, LocalDate today, Instant asOf) {
+    private void applyLines(LocalDate today, Instant asOf) {
         var candidates = db.sql("""
                 with reported as (
                     select e.*, i.id as instrument_id, coalesce(e.effective_date, e.release_date) as effective,
-                           dense_rank() over (partition by e.line_key, e.source
+                           dense_rank() over (partition by e.isin, e.line_key, e.source
                                order by coalesce(e.effective_date, e.release_date) desc) as source_rank
                     from firds_listing_line_evidence e
-                    join financial_instrument i on i.isin = e.isin and i.classification_release = e.release_date
-                    where e.release_date = :release and e.complete
-                      and e.release_date = (select max(release_date) from firds_full)
+                    join financial_instrument i on i.isin = e.isin
+                    where i.classification_release is not null and i.universe_member and e.complete
+                      and (e.release_date = (select max(release_date) from firds_full)
+                           or e.effective_date > e.release_date)
                       and coalesce(e.effective_date, e.release_date) <= :today and e.retrieved_at <= :asOf
                       and exists (select from firds_report r where r.release_date = e.release_date
                                   and r.isin = e.isin and r.trading_mic = e.trading_mic)
@@ -112,7 +115,7 @@ class JdbcFirdsListingReconciliation implements FirdsListingReconciliation {
                 join coherent_venues using (venue_code) join clear_lookup using (venue_code, symbol)
                 join coherent_mics using (trading_mic)
                 order by e.line_key, e.effective desc, e.id
-                """).param("release", release).param("today", today).param("asOf", Timestamp.from(asOf))
+                """).param("today", today).param("asOf", Timestamp.from(asOf))
                 .query(Candidate.class).list();
         for (Candidate candidate : candidates) {
             applyLine(candidate);
@@ -142,6 +145,8 @@ class JdbcFirdsListingReconciliation implements FirdsListingReconciliation {
                     select b.listing_id, e.id, e.status,
                            dense_rank() over (partition by b.listing_id order by e.effective_date desc) as event_rank
                     from firds_listing_line b
+                    join listing l on l.id = b.listing_id
+                    join financial_instrument i on i.id = l.financial_instrument_id and i.universe_member
                     join firds_listing_line_evidence admission on admission.id = b.admission_evidence_id
                     join firds_listing_lifecycle_evidence e on e.line_key = b.line_key and e.isin = admission.isin
                     left join firds_listing_lifecycle_evidence previous on previous.id = b.last_lifecycle_evidence_id
@@ -182,33 +187,36 @@ class JdbcFirdsListingReconciliation implements FirdsListingReconciliation {
     private void applyPrimary(LocalDate today, Instant asOf) {
         var decisions = db.sql("""
                 with effective as (
-                    select e.isin, e.authority, e.line_key,
+                    select e.id, e.isin, e.authority, e.line_key,
                            dense_rank() over (partition by e.isin, e.authority
                                order by e.effective_date desc) as event_rank
                     from firds_listing_primary_evidence e
                     where e.effective_date <= :today and e.retrieved_at <= :asOf and btrim(e.authority) <> ''
                       and (e.line_key is null or btrim(e.line_key) <> '')
                 ), current_authorities as (
-                    select isin, count(distinct (line_key)) > 1 as conflicting, min(line_key) as line_key
+                    select isin, count(distinct row(line_key)) > 1 as conflicting,
+                           min(line_key) as line_key, min(id) filter (where line_key is not null) as evidence_id
                     from effective where event_rank = 1 group by isin, authority
                 ), designations as (
                     select isin, case when not bool_or(conflicting) and count(distinct line_key) = 1
-                                      then min(line_key) end as line_key
+                                      then min(line_key) end as line_key, min(evidence_id) as evidence_id
                     from current_authorities group by isin
                 )
-                select i.id as instrument_id, l.id as listing_id
-                from designations d join financial_instrument i on i.isin = d.isin
+                select i.id as instrument_id, l.id as listing_id, d.evidence_id
+                from designations d join financial_instrument i on i.isin = d.isin and i.universe_member
                 left join firds_listing_line b on b.line_key = d.line_key
                 left join listing l on l.id = b.listing_id and l.financial_instrument_id = i.id
                 """).param("today", today).param("asOf", Timestamp.from(asOf)).query(PrimaryDecision.class).list();
         for (var decision : decisions) {
-            db.sql("""
-                    update listing set preferred = false, updated_at = now()
-                    where financial_instrument_id = :instrument and preferred and id is distinct from :winner
-                    """).param("instrument", decision.instrumentId()).param("winner", decision.listingId()).update();
             if (decision.listingId() != null) {
-                db.sql("update listing set preferred = true, updated_at = now() where id = ? and not preferred")
-                        .param(decision.listingId()).update();
+                db.sql("""
+                        insert into attested_primary_listing (financial_instrument_id, listing_id, evidence_id)
+                        values (?, ?, ?) on conflict (financial_instrument_id) do update
+                        set listing_id = excluded.listing_id, evidence_id = excluded.evidence_id
+                        """).params(decision.instrumentId(), decision.listingId(), decision.evidenceId()).update();
+            } else {
+                db.sql("delete from attested_primary_listing where financial_instrument_id = ?")
+                        .param(decision.instrumentId()).update();
             }
         }
     }
@@ -301,5 +309,5 @@ class JdbcFirdsListingReconciliation implements FirdsListingReconciliation {
     private record CanonicalLine(UUID id, UUID financialInstrumentId, String venueCode, String symbol,
             String currencyCode, LocalDate effective) {}
 
-    private record PrimaryDecision(UUID instrumentId, UUID listingId) {}
+    private record PrimaryDecision(UUID instrumentId, UUID listingId, Long evidenceId) {}
 }

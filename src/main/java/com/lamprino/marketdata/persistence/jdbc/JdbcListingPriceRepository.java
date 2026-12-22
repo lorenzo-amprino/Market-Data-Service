@@ -2,7 +2,9 @@ package com.lamprino.marketdata.persistence.jdbc;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -15,6 +17,7 @@ import org.springframework.stereotype.Repository;
 import com.lamprino.marketdata.domain.model.AdjustedListingPrices;
 import com.lamprino.marketdata.domain.model.HistoricalListingPrices;
 import com.lamprino.marketdata.domain.model.LatestListingPrice;
+import com.lamprino.marketdata.domain.model.MarketCalendar;
 import com.lamprino.marketdata.domain.model.ObservedListingPrice;
 import com.lamprino.marketdata.domain.repository.ListingPriceRepository;
 
@@ -29,25 +32,36 @@ class JdbcListingPriceRepository implements ListingPriceRepository {
     }
 
     @Override
-    public Optional<LatestListingPrice> findLatestByListingId(UUID listingId, boolean finalOnly) {
+    public Optional<LatestListingPrice> findLatestByListingId(
+            UUID listingId, boolean finalOnly, MarketCalendar calendar, Instant now) {
         assertJdbcTemplateAvailable();
+        var instant = now.atOffset(ZoneOffset.UTC);
+        boolean unknownCalendar = (finalOnly ? calendar.lastCompleted() : calendar.lastStarted()) == null;
         return jdbcTemplate.query("""
                 select l.id as listing_id, l.financial_instrument_id, l.currency_code,
-                       l.data_availability, l.data_availability_reason,
+                       l.data_availability,
+                       case when ? and exists (
+                             select from observed_price where listing_id = l.id and (not ? or status = 'final')
+                           ) then 'market_calendar_unavailable' else l.data_availability_reason
+                       end as data_availability_reason,
                        op.price_date, op.open, op.high, op.low, op.close, op.adjusted_close,
                        op.volume, op.status as price_status, op.data_provider_code, op.retrieved_at
                 from listing l
+                join venue v using (venue_code)
                 left join lateral (
-                  select price_date, open, high, low, close, adjusted_close, volume, status,
-                         data_provider_code, retrieved_at
-                  from observed_price
-                  where listing_id = l.id
-                    and (? = false or status = 'final')
-                  order by price_date desc
+                  select p.price_date, p.open, p.high, p.low, p.close, p.adjusted_close, p.volume, p.status,
+                         p.data_provider_code, p.retrieved_at
+                  from observed_price p
+                  join market_calendar_day d on d.calendar_code = v.calendar_code and d.session_date = p.price_date
+                  where p.listing_id = l.id
+                    and ((p.status = 'final' and p.price_date <= ? and d.closes_at <= ?)
+                      or (not ? and p.status = 'provisional' and p.price_date <= ? and d.opens_at <= ?))
+                  order by p.price_date desc
                   limit 1
                 ) op on true
                 where l.id = ?
-                """, (rs, rowNum) -> mapLatestListingPrice(rs, finalOnly), finalOnly, listingId)
+                """, (rs, rowNum) -> mapLatestListingPrice(rs, finalOnly), unknownCalendar, finalOnly,
+                calendar.lastCompleted(), instant, finalOnly, calendar.lastStarted(), instant, listingId)
                 .stream()
                 .findFirst();
     }

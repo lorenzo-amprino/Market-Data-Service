@@ -31,8 +31,8 @@ public record AcquisitionEvidence(String identifier, String isin, String name, S
     public record Line(String isin, String venueCode, String symbol, String currency, String status) {
         private boolean isVerifiedFor(String instrumentIsin) {
             return isin != null && isin.equals(instrumentIsin)
-                    && venueCode != null && venueCode.matches("[A-Z0-9]{4}")
-                    && symbol != null && !symbol.isBlank() && symbol.equals(symbol.strip())
+                    && ListingLookupKey.validVenue(venueCode)
+                    && ListingLookupKey.validSymbol(symbol)
                     && currency != null && currency.matches("[A-Z]{3}")
                     && status != null && LISTING_STATUSES.contains(status);
         }

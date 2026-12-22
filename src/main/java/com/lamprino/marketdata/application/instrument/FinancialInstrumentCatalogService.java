@@ -10,6 +10,7 @@ import com.lamprino.marketdata.domain.model.FinancialInstrumentDetail;
 import com.lamprino.marketdata.domain.model.FinancialInstrumentLookup;
 import com.lamprino.marketdata.domain.model.FinancialInstrumentSummary;
 import com.lamprino.marketdata.domain.model.ListingDetail;
+import com.lamprino.marketdata.domain.model.ListingLookupKey;
 import com.lamprino.marketdata.domain.repository.FinancialInstrumentCatalogRepository;
 
 @Service
@@ -52,9 +53,9 @@ public class FinancialInstrumentCatalogService {
     }
 
     public Optional<FinancialInstrumentLookup> lookupByVenueCodeAndSymbol(String venueCode, String symbol) {
-        String normalizedVenueCode = normalizeText(venueCode);
-        String normalizedSymbol = normalizeText(symbol);
-        if (normalizedVenueCode.isBlank() || normalizedSymbol.isBlank()) {
+        String normalizedVenueCode = ListingLookupKey.strip(venueCode);
+        String normalizedSymbol = ListingLookupKey.strip(symbol);
+        if (!ListingLookupKey.validVenue(normalizedVenueCode) || !ListingLookupKey.validSymbol(normalizedSymbol)) {
             return Optional.empty();
         }
         return repository.findByVenueCodeAndSymbol(normalizedVenueCode, normalizedSymbol);

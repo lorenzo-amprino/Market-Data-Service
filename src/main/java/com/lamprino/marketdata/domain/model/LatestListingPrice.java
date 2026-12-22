@@ -29,4 +29,25 @@ public record LatestListingPrice(
     public boolean hasObservedPrice() {
         return date != null;
     }
+
+    public LatestListingPrice evaluate(MarketCalendar calendar) {
+        LocalDate latestPossible = "final".equals(status) ? calendar.lastCompleted() : calendar.lastStarted();
+        if (latestPossible == null || date.isAfter(latestPossible)) {
+            return withoutValue("unavailable", "market_calendar_unavailable");
+        }
+        if (calendar.expectedFinal() == null) {
+            if (!date.equals(latestPossible)) {
+                return withoutValue("unavailable", "market_calendar_unavailable");
+            }
+        } else if (date.isBefore(calendar.expectedFinal())) {
+            return withoutValue("stale", "missing_expected_price");
+        }
+        return new LatestListingPrice(listingId, instrumentId, date, open, high, low, close, adjustedClose,
+                volume, currency, status, "available", null, dataProvider, retrievedAt);
+    }
+
+    private LatestListingPrice withoutValue(String availability, String reason) {
+        return new LatestListingPrice(listingId, instrumentId, null, null, null, null, null, null, null,
+                currency, null, availability, reason, null, null);
+    }
 }

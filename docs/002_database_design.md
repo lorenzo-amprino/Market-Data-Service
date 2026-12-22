@@ -16,7 +16,13 @@ This document describes the v1 PostgreSQL schema design for Market Data Service.
 - Ingestion consistency is per Financial Instrument aggregate or Listing price series aggregate.
 - Universe membership is distinct from Data Availability.
 - A normalized fact has one winning Data Provider.
-- Default backfills are bounded.
+- Financial Instrument `universe_member` governs reference data. Listing `universe_member` independently enables qualified price maintenance. V9 indexes enrolled Listing IDs (`listing_enrolled_id_idx`); jobs recheck membership before opening each window.
+
+## FIRDS census (V8)
+
+`firds_full` identifies a weekly ESMA FIRDS category C full by release date. It records the provider, ordered archive URLs and UTC retrieval timestamp upon completion. `firds_report` references that release and preserves each report by ordinal, including repeated or conflicting evidence for an ISIN and trading MIC. The reported name, full CFI and technical MIC remain separate fields.
+
+V19 checkpoints the ordered manifest, complete parts and normalized reports in `firds_full_import`, `firds_full_import_part` and `firds_full_import_report`. A failed part rolls back independently and is retried without downloading any completed part again. A changed manifest for a partially staged release is rejected. Publication moves the complete reports into the census, reconciles classification and clears that release's staging in one transaction. Readers select the newest published release by date; partial releases are never readable through the census.
 
 ## Identifier strategy
 
@@ -46,6 +52,8 @@ Stores canonical Financial Instrument identity, common issuer information when a
 create table financial_instrument (
   id uuid primary key,
   instrument_type text not null,
+  cfi_group text null,
+  classification_release date null references firds_full (release_date),
   name text not null,
   isin text null,
   issuer text null,
@@ -58,8 +66,12 @@ create table financial_instrument (
   created_at timestamptz not null,
   updated_at timestamptz not null,
 
-  constraint financial_instrument_type_check
-    check (instrument_type in ('stock', 'etf', 'bond')),
+  constraint financial_instrument_classification_check check (
+    (instrument_type in ('stock', 'bond') and cfi_group is null)
+    or (instrument_type = 'etf' and (cfi_group is null or cfi_group = 'CE'))
+    or (instrument_type = 'collective_investment_vehicle' and cfi_group is not null
+        and cfi_group in ('CI', 'CB', 'CH', 'CS', 'CF', 'CP', 'CM'))
+  ),
   constraint financial_instrument_status_check
     check (status in ('active', 'inactive', 'matured', 'merged')),
   constraint financial_instrument_data_availability_check
@@ -72,6 +84,10 @@ create unique index financial_instrument_isin_unique
 ```
 
 Instrument-type-specific metadata lives in separate tables, not in `financial_instrument`. `issuer` and `issuer_country` are nullable and apply primarily to stock and bond instruments; ETF manager, domicile country, and index provider live in `etf_metadata`.
+
+V13 adds `cfi_group` and `classification_release`, which links the verified classification to its weekly FIRDS full. Full CFI remains in `firds_report`. A later coherent release updates classification and provenance together for enrolled instruments. Older, conflicting or indeterminate releases leave the verified classification in place. Existing metadata and explicitly selected membership are preserved.
+
+V20 records the source, verified Provider Identifier, reference and retrieval time of qualified name and status refresh for enrolled instruments outside FIRDS in `instrument_reference_provenance`. The source must have a unique existing identity binding and be separately enabled for reference refresh. No provider is currently enabled.
 
 ### `venue`
 
@@ -127,7 +143,13 @@ create index listing_financial_instrument_id_idx
   on listing (financial_instrument_id);
 ```
 
+V18 stores one qualified Primary Listing designation per Financial Instrument in `attested_primary_listing`, linked to the reconciled Listing and its evidence. The legacy `listing.preferred` column is not used to derive `primary`. No backfill, price selection or ordering is derived from a Primary designation.
+
 `currency_code` is stored as text in v1; a `currency` reference table can be introduced later if needed.
+
+V17 adds FIRDS Listing reconciliation evidence alongside the canonical tables. `firds_listing_line_evidence` preserves the qualified source, source reference, retrieval time and effective date alongside the reported trading MIC, attested line identity, Venue, Symbol, currency, status and any documented MIC alias. `firds_listing_line` associates a stable attested line identity with one Listing UUID and references the admission evidence and last verified line evidence. Unresolved and conflicting evidence stays outside the canonical catalog. A distinct line cannot claim an occupied `venue_code + symbol` key. A same-line rename or correction keeps the Listing UUID and its series.
+
+`firds_listing_lifecycle_evidence` and `firds_listing_primary_evidence` retain explicit events separately from line snapshots. Only effective events attributed to the same Listing can change its lifecycle. Same-day contradictory designation and revocation also clear the recorded Primary without removing the evidence. Verified future-effective line evidence can be applied across later fulls; a conflicting CFI leaves the verified classification in place and does not invalidate independent Listing evidence.
 
 ### `data_provider`
 
@@ -226,6 +248,16 @@ create index observed_price_retrieved_at_idx
 Ingestion upserts may update a provisional record to final for the same `(listing_id, price_date)`. A final record should not normally become provisional again, but provider corrections may update final price values while keeping `status = 'final'` and refreshing `retrieved_at`.
 
 Latest price endpoints query `observed_price` directly using `(listing_id, price_date desc)` in v1. No separate `latest_price` table is required initially.
+
+### Current price facts (V16)
+
+Final close uses `observed_price` with Final status and the Listing's Market Calendar. `delayed_trade` stores eligible executions separately by Listing, session date and stable execution identifier. It preserves the execution MIC, execution instant, price in the Listing's trading currency, provenance and cancellation state. A writer must establish execution eligibility and attribution before storage (decision #58). Correct an execution under its existing identity and mark a cancellation on the existing row so the next valid execution within the session remains selectable. The read orders valid rows by execution time.
+
+`current_price_maintenance` records independent operational state for `delayed_trade` and `final_close` per Listing. It is separate from Universe membership and does not override usable stored prices. The migration does not qualify or enable any feed.
+
+### `adjusted_price`
+
+V12 stores one provider-supplied adjusted OHLCV bar per `(listing_id, price_date)` independently of `observed_price`. The Listing supplies trading currency, and `price_date` is its Venue session date, independent of the retrieval timestamp. Each row carries the winning provider, retrieval time, verified OHLC basis, volume treatment, methodology and any known Venue differences. Writers must verify the source conventions before admission (ADR 0007); database checks constrain the supported vocabulary but cannot verify provider claims. No feed is enabled by this migration.
 
 ### `dividend`
 
@@ -347,9 +379,9 @@ create table bond_metadata (
 
 The `financial_instrument_id` should reference an instrument with `instrument_type = 'bond'`; this is enforced by application logic in v1 rather than a database trigger. `bond_type` and `coupon_frequency` remain nullable text fields in v1 because provider classifications vary and several categories can overlap.
 
-### `backfill_request`
+### `backfill_request` (legacy)
 
-Tracks bounded asynchronous default backfills created when a Financial Instrument or Listing enters the Universe. Financial Instrument backfills cover metadata, Dividends, and Corporate Actions; Listing backfills cover Observed Prices. `allow_partial_history=true` records that ingestion should store shorter provider histories when that is all the Data Provider can supply.
+V7 remains applied. No current workflow creates, resumes, converts or deletes these five-year or event requests. Jobs derive eligibility from current Listing membership and recover missing history without a fixed years limit.
 
 ```sql
 create table backfill_request (
@@ -375,34 +407,34 @@ create table backfill_request (
 );
 ```
 
-Pending/running backfills are unique per subject and data type so repeated membership updates do not enqueue duplicate work.
+Legacy pending/running rows remain unique per subject and data type.
 
 ### `instrument_discovery_request`
 
-Tracks asynchronous acquisition requests for candidate instruments or listings selected through Discovery Search or supplied directly by an admin, user, or portfolio-driven workflow. Discovery Search candidates themselves are not persisted in v1 unless acquisition is requested.
+Tracks asynchronous acquisition by Provider Identifier, supplied directly or from Discovery Search. Candidate hints are not persisted. The requested code need not reference an existing Data Provider; an unknown or disabled provider becomes a recorded failure without creating a provider record. The result IDs, evidence reference and retrieval time are committed with successful canonical admission in one transaction. Workers can reclaim a running request after a five-minute lease; a stale worker cannot complete it. Requests do not change Universe membership.
 
 ```sql
 create table instrument_discovery_request (
   id uuid primary key,
-  status text not null,
-  query text null,
-  provider_code text null references data_provider (provider_code),
-  provider_identifier text null,
-  requested_by text null,
-  add_to_universe boolean not null default true,
+  provider_code text not null,
+  provider_identifier text not null,
+  status text not null default 'pending'
+    check (status in ('pending', 'running', 'completed', 'failed')),
+  created_at timestamptz not null default now(),
+  started_at timestamptz null,
+  source_reference text null,
+  retrieved_at timestamptz null,
+  completed_at timestamptz null,
   result_financial_instrument_id uuid null references financial_instrument (id),
   result_listing_id uuid null references listing (id),
   failure_reason text null,
-  created_at timestamptz not null,
-  updated_at timestamptz not null,
-  completed_at timestamptz null,
-
-  constraint instrument_discovery_request_status_check
-    check (status in ('pending', 'running', 'completed', 'failed', 'cancelled'))
+  check ((status in ('completed', 'failed')) = (completed_at is not null)),
+  check ((status = 'completed') = (result_financial_instrument_id is not null)),
+  check ((status = 'failed') = (failure_reason is not null))
 );
 
-create index instrument_discovery_request_status_created_at_idx
-  on instrument_discovery_request (status, created_at);
+create index instrument_discovery_work on instrument_discovery_request (created_at)
+  where status in ('pending', 'running');
 ```
 
 ### `provider_raw_response`
@@ -460,10 +492,12 @@ PostgreSQL cannot enforce a polymorphic foreign key from `(subject_type, subject
 
 ## Deferred tables
 
-V1 does not introduce `ingestion_job` or `ingestion_job_item` tables. Ingestion can start with Spring scheduling, structured logs, per-run retry/backoff, and simple checkpointing only where needed. Persistent job and item tracking can be added later if operational needs require resumable multi-item workflows, dashboarding, or manual retry management.
+V1 uses Spring scheduling, structured logs and per-provider request spacing, quotas and retry/backoff. Override the defaults with `market-data.ingestion.providers.<provider>.spacing` (1s), `.attempts` (3 total), and `.backoff` (1s, doubled after each transient failure). Set `.quotas[0].requests` and `.quotas[0].window` (and further entries as needed) for rolling quotas; each attempt counts, including retries. The weekly FIRDS full uses `market-data.firds.cron` (Sunday at 06:00 UTC by default).
 
-V1 does not introduce market calendar tables. Market Calendars are resolved by application code from a library or static dataset using `venue.calendar_code`; database tables for holidays or manual overrides can be added later when operationally needed.
+Final daily OHLCV and delayed-trade schedules are registered independently by qualified feed integrations. Final maintenance checks current Listing membership and reevaluates due closes before each historical window. Stored Final dates are the price checkpoint; missing dates and exhausted failures remain eligible on the next run. Each validated window is stored in one transaction for its Listing. A stored Final is not replaced by a Provisional or by another provider's values. Current-refresh outcomes are recorded separately per fact; historical work does not overwrite the outcome of a current close refresh.
 
-## Schema sections
+There are no `ingestion_job` or `ingestion_job_item` tables. Legacy backfill requests are not consumed by these jobs; dashboards and manual retry management are deferred.
 
-_To be filled as design decisions are resolved._
+## Market Calendar days (V10)
+
+`market_calendar_day` is keyed by `venue.calendar_code` and Venue-local `session_date`. Supply one row per covered date, including closures (all instants null). Trading days carry `opens_at` and `closes_at` as offset-bearing instants, plus `final_expected_at` when a publication deadline is established. Use distinct calendar codes for schedules with different deadlines. A missing row is unknown coverage. V10 seeds no schedules or feed windows.

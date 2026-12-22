@@ -10,6 +10,7 @@ import com.lamprino.marketdata.domain.model.FinancialInstrumentDetail;
 import com.lamprino.marketdata.domain.model.FinancialInstrumentLookup;
 import com.lamprino.marketdata.domain.model.FinancialInstrumentSummary;
 import com.lamprino.marketdata.domain.model.ListingDetail;
+import com.lamprino.marketdata.domain.model.ListingLookupKey;
 import com.lamprino.marketdata.domain.repository.FinancialInstrumentCatalogRepository;
 
 @Service
@@ -24,12 +25,12 @@ public class FinancialInstrumentCatalogService {
         this.repository = repository;
     }
 
-    public List<FinancialInstrumentSummary> search(String query, Integer limit) {
+    public List<FinancialInstrumentSummary> search(String query, Integer limit, String type, String cfiGroup) {
         String normalizedQuery = query == null ? "" : query.trim();
         if (normalizedQuery.isBlank()) {
             return List.of();
         }
-        return repository.search(normalizedQuery, normalizeLimit(limit));
+        return repository.search(normalizedQuery, normalizeLimit(limit), type, cfiGroup);
     }
 
     public Optional<FinancialInstrumentDetail> findById(UUID instrumentId) {
@@ -52,9 +53,9 @@ public class FinancialInstrumentCatalogService {
     }
 
     public Optional<FinancialInstrumentLookup> lookupByVenueCodeAndSymbol(String venueCode, String symbol) {
-        String normalizedVenueCode = normalizeText(venueCode);
-        String normalizedSymbol = normalizeText(symbol);
-        if (normalizedVenueCode.isBlank() || normalizedSymbol.isBlank()) {
+        String normalizedVenueCode = ListingLookupKey.strip(venueCode);
+        String normalizedSymbol = ListingLookupKey.strip(symbol);
+        if (!ListingLookupKey.validVenue(normalizedVenueCode) || !ListingLookupKey.validSymbol(normalizedSymbol)) {
             return Optional.empty();
         }
         return repository.findByVenueCodeAndSymbol(normalizedVenueCode, normalizedSymbol);

@@ -2,9 +2,11 @@ package com.lamprino.marketdata.api.instrument;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -22,6 +24,8 @@ import com.lamprino.marketdata.domain.model.VenueSummary;
 
 @RestController
 class FinancialInstrumentCatalogController {
+    private static final Set<String> TYPES = Set.of("stock", "bond", "etf", "collective_investment_vehicle");
+    private static final Set<String> GROUPS = Set.of("CE", "CI", "CB", "CH", "CS", "CF", "CP", "CM");
 
     private final FinancialInstrumentCatalogService service;
 
@@ -32,12 +36,27 @@ class FinancialInstrumentCatalogController {
     @GetMapping("/instruments/search")
     InstrumentSearchResponse search(
             @RequestParam("q") String query,
-            @RequestParam(value = "limit", required = false) Integer limit) {
-        List<InstrumentSummaryResponse> items = service.search(query, limit).stream()
+            @RequestParam(value = "limit", required = false) Integer limit,
+            @RequestParam MultiValueMap<String, String> parameters) {
+        String type = filter(parameters.get("instrument_type"), TYPES);
+        String group = filter(parameters.get("cfi_group"), GROUPS);
+        List<InstrumentSummaryResponse> items = service.search(query, limit, type, group).stream()
                 .map(InstrumentSummaryResponse::from)
                 .toList();
         return new InstrumentSearchResponse(items, new PageResponse(limit == null ? 50 : Math.min(Math.max(limit, 1), 100), null));
     }
+
+    private String filter(List<String> values, Set<String> allowed) {
+        if (values == null) {
+            return null;
+        }
+        if (values.size() != 1 || !allowed.contains(values.getFirst())) {
+            throw new InvalidSearchFilterException();
+        }
+        return values.getFirst();
+    }
+
+    static class InvalidSearchFilterException extends RuntimeException {}
 
     @GetMapping("/instruments/lookup")
     InstrumentLookupResponse lookup(
@@ -101,6 +120,7 @@ class FinancialInstrumentCatalogController {
             @JsonProperty("instrument_id") UUID instrumentId,
             String name,
             @JsonProperty("instrument_type") String instrumentType,
+            @JsonProperty("cfi_group") String cfiGroup,
             String isin,
             String status,
             @JsonProperty("data_availability") String dataAvailability,
@@ -111,6 +131,7 @@ class FinancialInstrumentCatalogController {
                     instrument.instrumentId(),
                     instrument.name(),
                     instrument.instrumentType(),
+                    instrument.cfiGroup(),
                     instrument.isin(),
                     instrument.status(),
                     instrument.dataAvailability(),
@@ -124,7 +145,7 @@ class FinancialInstrumentCatalogController {
             String symbol,
             String currency,
             String status,
-            boolean preferred) {
+            boolean primary) {
 
         static ListingSummaryResponse from(ListingSummary listing) {
             return new ListingSummaryResponse(
@@ -133,7 +154,7 @@ class FinancialInstrumentCatalogController {
                     listing.symbol(),
                     listing.currency(),
                     listing.status(),
-                    listing.preferred());
+                    listing.primary());
         }
     }
 
@@ -148,7 +169,7 @@ class FinancialInstrumentCatalogController {
             String symbol,
             String currency,
             String status,
-            boolean preferred,
+            boolean primary,
             @JsonProperty("data_availability") String dataAvailability,
             @JsonProperty("data_availability_reason") String dataAvailabilityReason) {
 
@@ -159,7 +180,7 @@ class FinancialInstrumentCatalogController {
                     listing.symbol(),
                     listing.currency(),
                     listing.status(),
-                    listing.preferred(),
+                    listing.primary(),
                     listing.dataAvailability(),
                     listing.dataAvailabilityReason());
         }
@@ -201,6 +222,7 @@ class FinancialInstrumentCatalogController {
             @JsonProperty("instrument_id") UUID instrumentId,
             String name,
             @JsonProperty("instrument_type") String instrumentType,
+            @JsonProperty("cfi_group") String cfiGroup,
             String isin,
             String status,
             @JsonProperty("data_availability") String dataAvailability) {
@@ -210,6 +232,7 @@ class FinancialInstrumentCatalogController {
                     instrument.instrumentId(),
                     instrument.name(),
                     instrument.instrumentType(),
+                    instrument.cfiGroup(),
                     instrument.isin(),
                     instrument.status(),
                     instrument.dataAvailability());
@@ -220,6 +243,7 @@ class FinancialInstrumentCatalogController {
             @JsonProperty("instrument_id") UUID instrumentId,
             String name,
             @JsonProperty("instrument_type") String instrumentType,
+            @JsonProperty("cfi_group") String cfiGroup,
             String isin,
             String issuer,
             @JsonProperty("issuer_country") String issuerCountry,
@@ -233,6 +257,7 @@ class FinancialInstrumentCatalogController {
                     detail.instrumentId(),
                     detail.name(),
                     detail.instrumentType(),
+                    detail.cfiGroup(),
                     detail.isin(),
                     detail.issuer(),
                     detail.issuerCountry(),

@@ -12,21 +12,21 @@ import com.lamprino.marketdata.application.price.ListingPriceService;
 @RestControllerAdvice
 class ListingPriceErrorHandler {
 
+    @ExceptionHandler(CurrentPriceController.InstrumentNotFoundException.class)
+    ResponseEntity<ErrorResponse> instrumentNotFound() {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(new ErrorResponse(new ErrorBody(
+                        "instrument_not_found",
+                        "Financial Instrument not found",
+                        Map.of())));
+    }
+
     @ExceptionHandler(ListingPriceController.ListingNotFoundException.class)
     ResponseEntity<ErrorResponse> listingNotFound() {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
                 .body(new ErrorResponse(new ErrorBody(
                         "listing_not_found",
                         "Listing not found",
-                        Map.of())));
-    }
-
-    @ExceptionHandler(ListingPriceController.InstrumentNotFoundException.class)
-    ResponseEntity<ErrorResponse> instrumentNotFound() {
-        return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                .body(new ErrorResponse(new ErrorBody(
-                        "instrument_not_found",
-                        "Financial Instrument not found",
                         Map.of())));
     }
 

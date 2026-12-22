@@ -10,9 +10,9 @@ This document describes the v1 internal HTTP API design for Market Data Service.
 - Natural identifiers such as ISIN, venue code plus symbol, and provider identifiers are resolved through lookup endpoints.
 - Canonical read APIs serve local database data and do not call external Data Providers synchronously.
 - Explicit Discovery Search endpoints may call Data Providers synchronously and return best-effort candidates.
-- Acquisition/backfill happens through asynchronous Instrument Discovery Requests.
+- Instrument Discovery Requests verify and acquire canonical identities asynchronously. Maintenance is controlled separately.
 - Missing resources return `404`; unavailable data for existing resources returns `200` with explicit Data Availability.
-- Instrument-level price endpoints use the Preferred Listing.
+- Consumers must supply a Listing UUID for Latest Price and history. The service never chooses a Listing or aggregates series, even for a single or sole maintained Listing.
 - Prices are daily observed prices in the Listing currency.
 - FX conversion, realtime quotes, intraday bars, and fixed-income analytics are outside v1.
 
@@ -63,15 +63,23 @@ Generic collection endpoints use cursor pagination with `limit` and `cursor`. Th
 
 Time-series endpoints use explicit date ranges with `from` and `to` query parameters and return records ordered by date ascending by default. A `limit` parameter may be added to protect large responses, but date range filtering is the primary control.
 
+Catalog Listing collections sort by `venue_code`, then `symbol`, ascending. `primary` is true only for an explicitly recorded designation from the issuer, Venue or a qualified source with verifiable origin. At most one Listing per Financial Instrument can be marked. Without a recorded designation, every Listing returns `primary: false`.
+
+FIRDS reports do not appear as Listings. The catalog exposes independently attested trading lines, including multiple lines for the same reported ISIN and trading MIC when their Venue and Listing Symbol identify them separately. Conflicting current Primary attestations produce `primary: false` for all Listings of the Financial Instrument. A verified same-line rename updates the Venue/Symbol lookup while preserving the Listing UUID and history; the previous symbol is not a lookup alias.
+
 ## Endpoints
 
 ### Local instrument search
 
 ```http
-GET /instruments/search?q={query}&limit={limit}&cursor={cursor}
+GET /instruments/search?q={query}&instrument_type={type}&cfi_group={group}&limit={limit}&cursor={cursor}
 ```
 
 Searches only canonical local database records. This endpoint does not call external Data Providers synchronously. If no local matches are found, the endpoint returns `200` with an empty `items` array.
+
+`q` is required. Optional `instrument_type` (`stock`, `bond`, `etf`, `collective_investment_vehicle`) and `cfi_group` (`CE`, `CI`, `CB`, `CH`, `CS`, `CF`, `CP`, `CM`) each accept one exact value. Invalid or repeated filters return `400`. Apply both filters with `q` before limiting. Group filters exclude nulls. Valid combinations such as `etf` and `CB` return `200` with no matches.
+
+Search, lookup and detail expose `cfi_group: null` without a verified group, including for ETFs acquired outside FIRDS. An instrument can have an empty `listings` array.
 
 Response:
 
@@ -82,6 +90,7 @@ Response:
       "instrument_id": "uuid",
       "name": "Vanguard FTSE All-World UCITS ETF",
       "instrument_type": "etf",
+      "cfi_group": "CE",
       "isin": "IE00BK5BQT80",
       "status": "active",
       "data_availability": "available",
@@ -92,7 +101,7 @@ Response:
           "symbol": "VWCE",
           "currency": "EUR",
           "status": "active",
-          "preferred": true
+          "primary": true
         }
       ]
     }
@@ -112,7 +121,11 @@ GET /instrument-discovery/search?q={query}&limit={limit}
 
 Searches external Data Providers synchronously for best-effort candidate Financial Instruments or Listings that may not be known locally. Results are not canonical Market Data Service records until acquired through an Instrument Discovery Request. The endpoint may be rate-limited, disabled by provider or environment, and may return partial or incomplete results.
 
-If a candidate appears to match an already-known local record, `already_known` and the known IDs are populated.
+Supply a nonblank `q` and optionally `limit` (1–100, default 50 across all sources). Invalid requests return `400 invalid_request`. A successful source yields `200` with `items`, even when empty or another source fails. With no success, a provider rate limit yields `429 provider_rate_limited`; otherwise disabled or temporarily unavailable discovery yields `503 discovery_unavailable`. Errors use the common error envelope above.
+
+`already_known` and the known IDs are indicative only. Search checks provider-scoped identifiers, ISIN and Venue plus Listing Symbol against the local catalog. Conflicting identities or Listing attributes suppress the hint. An ISIN alone never selects a Listing. Discovery neither writes canonical data nor changes Universe membership.
+
+**Qualification gate:** No real channel is qualified or enabled here. Before implementing `QualifiedDiscoveryProvider` on a Data Provider adapter, document permission for automated search and intended result use, repeatable access and measured limits from the target environment, and sample evidence for identifier, Venue, symbol and currency mappings (including ambiguous and incomplete results). Require explicit per-source deployment opt-in via `discoveryEnabled()` with a disabled default. General ingestion enablement is insufficient. Adapters bound network timeouts, normalize candidate fields and signal throttling with `RateLimitedException`. The example below is illustrative only.
 
 Response:
 
@@ -145,15 +158,14 @@ Response:
 POST /instrument-discovery-requests
 ```
 
-Creates an asynchronous acquisition request for a selected Discovery Search candidate or directly supplied provider identifier.
+Queues verified acquisition for a selected Discovery Search candidate or directly supplied Provider Identifier. Submit the candidate object itself or just its `provider` and `provider_identifier`; the worker uses only these two values and verifies the evidence independently. `add_to_universe` is rejected with `400 invalid_request`. Use the separate Universe membership PUTs for maintenance. Acquisition never changes existing membership or starts a backfill.
 
 Request:
 
 ```json
 {
   "provider": "yahoo",
-  "provider_identifier": "VWCE.DE",
-  "add_to_universe": true
+  "provider_identifier": "VWCE.DE"
 }
 ```
 
@@ -166,7 +178,7 @@ Response: `202 Accepted`
 }
 ```
 
-If `add_to_universe=true`, successful acquisition adds the created instrument/listing to the Universe and starts bounded ingestion/backfill. If `add_to_universe=false`, acquisition creates only canonical/reference records unless a separate explicit backfill request is introduced.
+**Qualification gate:** No real channel is qualified or enabled for acquisition. Before implementing `QualifiedAcquisitionProvider`, document permission for automated retrieval and retention of the verified facts, repeatable access and measured limits, and evidence linking the exact Provider Identifier to the Financial Instrument and, where applicable, the trading line. Require an enabled Data Provider record and explicit `acquisitionEnabled()` opt-in independently of Discovery Search and general ingestion. The adapter supplies a durable evidence reference and bounds its lookup time below the five-minute worker lease. The example uses an illustrative provider code.
 
 ### Get Instrument Discovery Request
 
@@ -174,7 +186,7 @@ If `add_to_universe=true`, successful acquisition adds the created instrument/li
 GET /instrument-discovery-requests/{request_id}
 ```
 
-Returns the current state and result of an asynchronous acquisition request.
+Returns `pending`, `running`, `completed`, or `failed`, with `404 request_not_found` for an unknown request ID. `result` is present only on completion. `listing_id` can be null when a Financial Instrument was verified but no Listing could be resolved; a Listing-scoped Provider Identifier is not bound in that case. `completed_at` is set for both terminal states. A failed request has a `failure_reason` of `provider_unavailable`, `unverified_identity`, `identity_conflict`, or `acquisition_failed`. Clients can submit a new request to retry. Consistent verified evidence reuses the existing canonical IDs, including for previously admitted FIRDS funds. Acquisition does not assign or change any FIRDS classification.
 
 Response:
 
@@ -198,7 +210,9 @@ Response:
 PUT /instruments/{instrument_id}/universe-membership
 ```
 
-Adds or removes a Financial Instrument from the Universe. Financial Instrument Universe membership governs metadata, Dividend, and Corporate Action maintenance. When an existing Financial Instrument enters the Universe, the service creates pending bounded default backfill requests for those data types covering the last five years. Data Availability is not changed by this operation.
+Set reference-data maintenance for an existing Financial Instrument, including one acquired outside FIRDS. New FIRDS admissions enable this membership automatically. Subsequent FIRDS classification and Listing reconciliation respect the instrument's membership. For instruments outside FIRDS, a separately qualified source can refresh name and status through a verified Provider Identifier. Listing membership is independent. Dividend and Corporate Action maintenance is deferred.
+
+Both membership PUTs require a boolean `member`. They return the resulting membership and unchanged Data Availability. `maintenance_data_types` describes the scope controlled by the flag; when false, no automatic work is authorized. Membership changes preserve saved data. Neither PUT returns or creates legacy backfill requests.
 
 Request:
 
@@ -217,19 +231,7 @@ Response:
   "universe_member": true,
   "data_availability": "unavailable",
   "data_availability_reason": "provider_unavailable",
-  "maintenance_data_types": ["metadata", "dividend", "corporate_action"],
-  "backfills": [
-    {
-      "request_id": "uuid",
-      "subject_type": "financial_instrument",
-      "subject_id": "uuid",
-      "data_type": "dividend",
-      "from_date": "2021-06-15",
-      "to_date": "2026-06-15",
-      "status": "pending",
-      "allow_partial_history": true
-    }
-  ]
+  "maintenance_data_types": ["reference_data"]
 }
 ```
 
@@ -239,7 +241,7 @@ Response:
 PUT /listings/{listing_id}/universe-membership
 ```
 
-Adds or removes a Listing from the Universe. Listing Universe membership governs Observed Price maintenance. When an existing Listing enters the Universe, the service creates a pending bounded default backfill request for daily Observed Prices covering the last five years. `allow_partial_history=true` means ingestion should store shorter provider histories when that is all the Data Provider can supply. Data Availability is not changed by this operation.
+Enable or disable price maintenance for this Listing alone. Each fact requires a qualified source. New Final closes take priority over asynchronous, windowed recovery of missing unadjusted daily OHLCV to the oldest compatible history available. Latest delayed trade refresh runs separately. Unenrollment stops future work and new windows. Reenrollment restores eligibility for missing history. Canonical reads never trigger or expedite jobs.
 
 Request:
 
@@ -258,19 +260,7 @@ Response:
   "universe_member": true,
   "data_availability": "available",
   "data_availability_reason": null,
-  "maintenance_data_types": ["observed_price"],
-  "backfills": [
-    {
-      "request_id": "uuid",
-      "subject_type": "listing",
-      "subject_id": "uuid",
-      "data_type": "observed_price",
-      "from_date": "2021-06-15",
-      "to_date": "2026-06-15",
-      "status": "pending",
-      "allow_partial_history": true
-    }
-  ]
+  "maintenance_data_types": ["final_daily_ohlcv", "latest_delayed_trade"]
 }
 ```
 
@@ -294,6 +284,7 @@ Response:
     "instrument_id": "uuid",
     "name": "Enel Spa",
     "instrument_type": "stock",
+    "cfi_group": null,
     "isin": "IT0003128367",
     "status": "active",
     "data_availability": "available"
@@ -304,12 +295,12 @@ Response:
     "symbol": "ENEL",
     "currency": "EUR",
     "status": "active",
-    "preferred": true
+    "primary": true
   }
 }
 ```
 
-For `isin` lookup, `listing` is `null` unless a future parameter asks for a Preferred Listing. For `venue_code + symbol` lookup, `listing` is the matched Listing. For `provider + provider_identifier` lookup, `listing` is populated only when the provider identifier maps to a Listing.
+For `isin` lookup, `listing` is `null`. For `venue_code + symbol` lookup, `listing` is the matched Listing. For `provider + provider_identifier` lookup, `listing` is populated only when the provider identifier maps to a Listing.
 
 Ambiguous lookup returns `409 Conflict` with `lookup_ambiguous`. Lookup miss returns `404` because no canonical local resource matches the exact identifier.
 
@@ -321,6 +312,8 @@ GET /instruments/{instrument_id}
 
 Returns canonical Financial Instrument details and instrument-type-specific metadata. Listings are not embedded; use the listings endpoint to retrieve them.
 
+ETF and Bond Metadata with a recorded retrieval time are usable through seven elapsed days. Older metadata yields `stale` / `stale_metadata` with `metadata: null`; canonical identity remains visible. Without retrieval provenance the stored availability applies. Membership changes, Dividend and Corporate Action timestamps are excluded from this calculation.
+
 Response:
 
 ```json
@@ -328,6 +321,7 @@ Response:
   "instrument_id": "uuid",
   "name": "Vanguard FTSE All-World UCITS ETF",
   "instrument_type": "etf",
+  "cfi_group": "CE",
   "isin": "IE00BK5BQT80",
   "issuer": null,
   "issuer_country": null,
@@ -346,7 +340,7 @@ Response:
 }
 ```
 
-`metadata` is polymorphic by `instrument_type`; unavailable metadata fields may be null. Missing instrument returns `404` with `instrument_not_found`.
+`metadata` is polymorphic by `instrument_type`; unavailable metadata fields may be null. ETFs retain ETF metadata regardless of group. `collective_investment_vehicle` returns `metadata: {}`. Missing instrument returns `404` with `instrument_not_found`.
 
 ### List Financial Instrument Listings
 
@@ -374,7 +368,7 @@ Response:
       "symbol": "VWCE",
       "currency": "EUR",
       "status": "active",
-      "preferred": true,
+      "primary": true,
       "data_availability": "available",
       "data_availability_reason": null
     }
@@ -384,13 +378,59 @@ Response:
 
 Missing instrument returns `404` with `instrument_not_found`.
 
+### Get current prices
+
+```http
+GET /listings/{listingId}/prices/current
+GET /instruments/{instrumentId}/prices/current?listing_id={listingId}
+```
+
+The Listing route returns one result. The Financial Instrument route returns an unpaged `{ "items": [...] }` ordered by `venue_code`, `symbol`, then `listing_id`. Omit `listing_id` to get all canonical Listings, including ones without usable data. A filter must identify a Listing of the requested Financial Instrument and keeps the collection shape. A known Financial Instrument without Listings returns `200` with empty `items`. An unknown Financial Instrument, an unknown Listing, or a filter belonging to another Financial Instrument returns `404`.
+
+Each result identifies the Listing and its trading currency and has two independent blocks:
+
+```json
+{
+  "instrument_id": "11111111-1111-1111-1111-111111111111",
+  "listing_id": "22222222-2222-2222-2222-222222222222",
+  "venue_code": "XETR",
+  "symbol": "VWCE",
+  "currency": "EUR",
+  "delayed_trade": {
+    "data_availability": "unavailable",
+    "data_availability_reason": "not_maintained",
+    "price": null,
+    "session_date": null,
+    "data_provider": null,
+    "retrieved_at": null,
+    "executed_at": null
+  },
+  "final_close": {
+    "data_availability": "available",
+    "data_availability_reason": null,
+    "price": 8.18,
+    "session_date": "2026-06-01",
+    "data_provider": "example",
+    "retrieved_at": "2026-06-01T18:10:00Z"
+  }
+}
+```
+
+Session dates come from the Listing's Market Calendar; timestamps are offset-bearing ISO 8601. The latest valid Delayed Trade is selected by execution time from the most recent session that has opened. It stays current across closures and holidays. At the next opening, the previous session's executions stop qualifying. Cancelling an execution exposes the next-most-recent valid execution for that session, if any; a correction replaces the original execution's values.
+
+Final close uses the latest eligible unadjusted Final daily bar for a completed session. An earlier close stays available until the next publication deadline, then becomes `stale` with null price unless a newer Final is present. Provisional observations, adjusted history, other Listings and the other current-price block never fill a gap.
+
+Known Listings always return both blocks. If a usable value exists, a failed refresh does not hide it. Otherwise `data_availability_reason` is `market_calendar_unavailable` when the required session cannot be verified, `not_maintained` when the fact is not maintained, `provider_unavailable` after a recorded ingestion failure, `no_trade_observed_for_session` when no valid execution was observed for that session, or `no_final_price` when the required Final is absent. `no_trade_observed_for_session` does not mean that no trading occurred. See the [current-price resolution](https://github.com/lorenzo-amprino/Market-Data-Service/issues/53#issuecomment-7891458008) and [ADR 0014](adr/0014-use-market-calendars-for-price-freshness.md).
+
 ### Get latest Listing price
 
 ```http
 GET /listings/{listing_id}/prices/latest?status={status}
 ```
 
-Returns the freshest available daily Observed Price for a Listing. By default, the endpoint may return a provisional or final price. If `status=final`, it returns the latest final price only.
+Returns the freshest eligible daily Observed Price for a Listing. Eligibility requires a verified session that has begun for a Provisional price and a verified session that has closed for a Final price. If `status=final`, it considers only Final prices.
+
+The Listing's Venue calendar determines freshness ([ADR 0014](adr/0014-use-market-calendars-for-price-freshness.md)). A new session starts at its opening instant. A previous Final remains usable through closures and the publication delay. At the deadline the older observation becomes `stale` with null price and OHLCV. When calendar coverage cannot establish freshness, the result is `unavailable` with `market_calendar_unavailable`. These responses use HTTP `200` and leave saved history intact. Enrollment and failed refreshes do not invalidate usable observations.
 
 Available response:
 
@@ -430,59 +470,13 @@ Unavailable-data response for an existing Listing:
 
 `price` is always the unadjusted close. `adjusted_close` is optional and does not replace the unadjusted Observed Price. Missing Listing returns `404` with `listing_not_found`.
 
-### Get latest Financial Instrument price
-
-```http
-GET /instruments/{instrument_id}/prices/latest?status={status}
-```
-
-Convenience endpoint that uses the Financial Instrument's Preferred Listing and returns which Listing was used. By default, the endpoint may return a provisional or final price. If `status=final`, it returns the latest final price only.
-
-Available response:
-
-```json
-{
-  "instrument_id": "uuid",
-  "listing_id": "uuid",
-  "date": "2026-06-01",
-  "price": 8.18,
-  "price_kind": "close",
-  "open": 8.10,
-  "high": 8.20,
-  "low": 8.05,
-  "close": 8.18,
-  "adjusted_close": 8.12,
-  "volume": 1200000,
-  "currency": "EUR",
-  "status": "final",
-  "data_availability": "available",
-  "data_availability_reason": null,
-  "data_provider": "yahoo",
-  "retrieved_at": "2026-06-01T18:10:00Z"
-}
-```
-
-Unavailable-data response when no Preferred Listing exists:
-
-```json
-{
-  "instrument_id": "uuid",
-  "listing_id": null,
-  "price": null,
-  "data_availability": "unavailable",
-  "data_availability_reason": "no_preferred_listing"
-}
-```
-
-Missing instrument returns `404` with `instrument_not_found`.
-
 ### Get Listing price history
 
 ```http
-GET /listings/{listing_id}/prices/history?from={date}&to={date}&status={status}&limit={limit}
+GET /listings/{listing_id}/prices?from={date}&to={date}&interval=daily
 ```
 
-Returns daily Observed Prices for a Listing ordered by date ascending. `from` and `to` are optional; when both are omitted, v1 defaults to the latest 12 months to protect response size. Consumers should pass an explicit date range when they need longer history. `status=final` filters out provisional prices.
+Returns daily Observed Prices for a Listing ordered by date ascending. `from` and `to` are required and inclusive. The optional `interval` accepts `daily`.
 
 Response:
 
@@ -512,41 +506,38 @@ Response:
 
 If the Listing exists but no prices are available for the requested range, the endpoint returns `200` with an empty `items` array and explicit Data Availability. Missing Listing returns `404` with `listing_not_found`.
 
-### Get Financial Instrument price history
+### Get Adjusted Daily History
 
 ```http
-GET /instruments/{instrument_id}/prices/history?from={date}&to={date}&status={status}&limit={limit}
+GET /listings/{listing_id}/prices/adjusted?from=2026-06-01&to=2026-06-03
 ```
 
-Convenience endpoint that uses the Financial Instrument's Preferred Listing and returns daily Observed Prices ordered by date ascending. Date range defaults are the same as the Listing price history endpoint.
+Both dates are required, inclusive Venue session dates. Only `interval=daily` is supported (default). Reversed ranges and unsupported intervals return `400`. A missing Listing returns `404 listing_not_found`. A known Listing with no adjusted rows in range returns `200`, `items: []`, `data_availability: unavailable` and `data_availability_reason: no_adjusted_price_history`.
 
-Response:
+Example with a synthetic source. Supported OHLC bases are `splits`, `distributions` and `splits_and_distributions`. Volume can use any of these conventions or `unadjusted`.
 
 ```json
 {
-  "instrument_id": "uuid",
-  "listing_id": "uuid",
+  "listing_id": "22222222-2222-2222-2222-222222222222",
+  "instrument_id": "11111111-1111-1111-1111-111111111111",
   "currency": "EUR",
   "data_availability": "available",
   "data_availability_reason": null,
-  "items": [
-    {
-      "date": "2026-06-01",
-      "open": 8.10,
-      "high": 8.20,
-      "low": 8.05,
-      "close": 8.18,
-      "adjusted_close": 8.12,
-      "volume": 1200000,
-      "status": "final",
-      "data_provider": "yahoo",
-      "retrieved_at": "2026-06-01T18:10:00Z"
-    }
-  ]
+  "items": [{
+    "date": "2026-06-03",
+    "open": 4.10, "high": 4.20, "low": 4.00, "close": 4.15,
+    "volume": 240,
+    "ohlc_adjustment_basis": "splits",
+    "volume_treatment": "unadjusted",
+    "methodology": "Backward split adjustment",
+    "venue_differences": "Excludes closing auction",
+    "data_provider": "fixture",
+    "retrieved_at": "2026-06-04T00:10:00Z"
+  }]
 }
 ```
 
-If no Preferred Listing exists, the endpoint returns `200` with `items: []`, `listing_id: null`, `data_availability: "unavailable"`, and `data_availability_reason: "no_preferred_listing"`. Missing instrument returns `404` with `instrument_not_found`.
+Items are ordered by date ascending. Availability indicates at least one bar in range; gaps remain gaps. Volume treatment is independent of OHLC adjustment. `venue_differences` records known differences; null makes no claim of official Venue equivalence. Neither series supplies missing dates for the other. The optional `adjusted_close` on Observed Prices remains independent. Latest Price and Final close never use this series.
 
 ### Get Financial Instrument dividends
 
@@ -611,50 +602,16 @@ Response:
 
 Missing instrument returns `404` with `instrument_not_found`.
 
-### Get Data Availability
-
-```http
-GET /instruments/{instrument_id}/data-availability
-GET /listings/{listing_id}/data-availability
-```
-
-Returns granular Data Availability for a known Financial Instrument or Listing. This endpoint is useful when consumers need to explain stale or unavailable data by category.
-
-Response:
-
-```json
-{
-  "subject_type": "financial_instrument",
-  "subject_id": "uuid",
-  "items": [
-    {
-      "data_type": "metadata",
-      "status": "available",
-      "reason": null,
-      "checked_at": "2026-06-01T08:00:00Z"
-    },
-    {
-      "data_type": "latest_price",
-      "status": "stale",
-      "reason": "older_than_expected_market_day",
-      "checked_at": "2026-06-01T08:00:00Z"
-    }
-  ]
-}
-```
-
-Missing subject returns `404` with `instrument_not_found` or `listing_not_found`.
-
 ## Status code summary
 
 - `200 OK`: successful synchronous read, including empty search results or unavailable data for an existing resource.
 - `202 Accepted`: asynchronous Instrument Discovery Request created.
 - `400 Bad Request`: invalid query parameters or malformed request body.
-- `404 Not Found`: addressed canonical resource or exact lookup target does not exist locally.
+- `404 Not Found`: addressed resource (including an Instrument Discovery Request) or exact lookup target does not exist locally.
 - `409 Conflict`: exact lookup is ambiguous.
-- `429 Too Many Requests`: Discovery Search or acquisition request is rate-limited.
+- `429 Too Many Requests`: Discovery Search is rate-limited.
 - `503 Service Unavailable`: Discovery Search is disabled or provider discovery is temporarily unavailable.
 
 ## V1 exclusions
 
-The v1 API does not expose FX conversion, realtime quotes, intraday bars, adjusted OHLCV calculated by the service, bond analytics, or direct provider pass-through data as canonical market data.
+The v1 API does not expose generic Data Availability endpoints, FX conversion, realtime quotes, intraday bars, adjusted OHLCV calculated by the service, bond analytics, or direct provider pass-through data as canonical market data.

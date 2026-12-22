@@ -124,10 +124,11 @@ class JdbcFinancialInstrumentCatalogRepository implements FinancialInstrumentCat
         assertJdbcTemplateAvailable();
         return jdbcTemplate.query("""
                 select l.id as listing_id, l.symbol, l.currency_code, l.status as listing_status,
-                       l.preferred, l.data_availability, l.data_availability_reason,
+                       (p.listing_id is not null) as is_primary, l.data_availability, l.data_availability_reason,
                        v.venue_code, v.name as venue_name, v.country, v.timezone, v.calendar_code
                 from listing l
                 join venue v on v.venue_code = l.venue_code
+                left join attested_primary_listing p on p.listing_id = l.id
                 where l.financial_instrument_id = ?
                 order by l.venue_code asc, l.symbol asc
                 """, (rs, rowNum) -> new ListingDetail(
@@ -135,7 +136,7 @@ class JdbcFinancialInstrumentCatalogRepository implements FinancialInstrumentCat
                         rs.getString("symbol"),
                         rs.getString("currency_code"),
                         rs.getString("listing_status"),
-                        rs.getBoolean("preferred"),
+                        rs.getBoolean("is_primary"),
                         rs.getString("data_availability"),
                         rs.getString("data_availability_reason"),
                         new VenueSummary(
@@ -166,9 +167,11 @@ class JdbcFinancialInstrumentCatalogRepository implements FinancialInstrumentCat
         assertJdbcTemplateAvailable();
         return jdbcTemplate.query("""
                 select fi.id, fi.name, fi.instrument_type, fi.cfi_group, fi.isin, fi.status, fi.data_availability,
-                       l.id as listing_id, l.venue_code, l.symbol, l.currency_code, l.status as listing_status, l.preferred
+                       l.id as listing_id, l.venue_code, l.symbol, l.currency_code, l.status as listing_status,
+                       (p.listing_id is not null) as is_primary
                 from listing l
                 join financial_instrument fi on fi.id = l.financial_instrument_id
+                left join attested_primary_listing p on p.listing_id = l.id
                 where l.venue_code = ? and l.symbol = ?
                 """, (rs, rowNum) -> new FinancialInstrumentLookup(
                         "venue_symbol",
@@ -183,9 +186,11 @@ class JdbcFinancialInstrumentCatalogRepository implements FinancialInstrumentCat
         assertJdbcTemplateAvailable();
         return jdbcTemplate.query("""
                 select fi.id, fi.name, fi.instrument_type, fi.cfi_group, fi.isin, fi.status, fi.data_availability,
-                       l.id as listing_id, l.venue_code, l.symbol, l.currency_code, l.status as listing_status, l.preferred
+                       l.id as listing_id, l.venue_code, l.symbol, l.currency_code, l.status as listing_status,
+                       (p.listing_id is not null) as is_primary
                 from provider_identifier pi
                 left join listing l on l.id = pi.listing_id
+                left join attested_primary_listing p on p.listing_id = l.id
                 join financial_instrument fi on fi.id = coalesce(pi.financial_instrument_id, l.financial_instrument_id)
                 where pi.provider_code = ? and pi.provider_identifier = ?
                 """, (rs, rowNum) -> new FinancialInstrumentLookup(
@@ -268,7 +273,7 @@ class JdbcFinancialInstrumentCatalogRepository implements FinancialInstrumentCat
                 rs.getString("symbol"),
                 rs.getString("currency_code"),
                 rs.getString("listing_status"),
-                rs.getBoolean("preferred"));
+                rs.getBoolean("is_primary"));
     }
 
     private ListingSummary mapNullableListingSummary(ResultSet rs) throws SQLException {
@@ -286,9 +291,10 @@ class JdbcFinancialInstrumentCatalogRepository implements FinancialInstrumentCat
         }
 
         jdbcTemplate.query("""
-                select financial_instrument_id, id, venue_code, symbol, currency_code, status, preferred
-                from listing
-                where financial_instrument_id = any (?::uuid[])
+                select l.financial_instrument_id, l.id, l.venue_code, l.symbol, l.currency_code, l.status,
+                       (p.listing_id is not null) as is_primary
+                from listing l left join attested_primary_listing p on p.listing_id = l.id
+                where l.financial_instrument_id = any (?::uuid[])
                 order by venue_code asc, symbol asc
                 """, rs -> {
                     UUID instrumentId = rs.getObject("financial_instrument_id", UUID.class);
@@ -298,7 +304,7 @@ class JdbcFinancialInstrumentCatalogRepository implements FinancialInstrumentCat
                             rs.getString("symbol"),
                             rs.getString("currency_code"),
                             rs.getString("status"),
-                            rs.getBoolean("preferred")));
+                            rs.getBoolean("is_primary")));
                 }, (Object) instrumentIds.toArray(UUID[]::new));
 
         return listingsByInstrumentId;

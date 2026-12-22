@@ -420,7 +420,7 @@ class FinancialInstrumentCatalogIT {
         assertThat(response.getBody()).containsEntry("matched_by", "venue_symbol");
         Map<?, ?> listing = (Map<?, ?>) response.getBody().get("listing");
         assertThat(listing.get("listing_id")).isEqualTo(listingId.toString());
-        assertPrimary(listing, true);
+        assertPrimary(listing, false);
         assertThat(listing.get("venue_code")).isEqualTo("XETR");
         assertThat(listing.get("symbol")).isEqualTo("VWCE");
     }
@@ -450,7 +450,7 @@ class FinancialInstrumentCatalogIT {
         assertThat(response.getBody()).containsEntry("matched_by", "provider_identifier");
         Map<?, ?> listing = (Map<?, ?>) response.getBody().get("listing");
         assertThat(listing.get("listing_id")).isEqualTo(listingId.toString());
-        assertPrimary(listing, true);
+        assertPrimary(listing, false);
     }
 
     @Test
@@ -493,7 +493,7 @@ class FinancialInstrumentCatalogIT {
                                 assertThat(listing.get("listing_id")).isEqualTo(listingId.toString());
                                 assertThat(listing.get("venue_code")).isEqualTo("XETR");
                                 assertThat(listing.get("symbol")).isEqualTo("VWCE");
-                                assertPrimary(listing, true);
+                                assertPrimary(listing, false);
                             });
                 });
     }
@@ -541,7 +541,7 @@ class FinancialInstrumentCatalogIT {
                     assertThat(listing.containsKey("instrument_type")).isFalse();
                 }, item -> {
                     Map<?, ?> listing = (Map<?, ?>) item;
-                    assertPrimary(listing, true);
+                    assertPrimary(listing, false);
                     assertThat(listing.get("listing_id")).isEqualTo(milanListingId.toString());
                     assertThat(listing.get("status")).isEqualTo("suspended");
                     Map<?, ?> venue = (Map<?, ?>) listing.get("venue");
@@ -571,6 +571,34 @@ class FinancialInstrumentCatalogIT {
         assertThat(response.getBody()).containsEntry("price", null).containsEntry("close", null)
                 .containsEntry("data_availability", "unavailable")
                 .containsEntry("data_availability_reason", "market_calendar_unavailable");
+    }
+
+    @Test
+    void trimsWhitespaceFromExactVenueAndSymbolQueries() {
+        var result = restTemplate.getForEntity("/instruments/lookup?venue_code={venue}&symbol={symbol}",
+                Map.class, " XETR\t", "\u00A0VWCE ");
+        assertThat(result.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(((Map<?, ?>) result.getBody().get("listing")).get("listing_id")).isEqualTo(listingId.toString());
+    }
+
+    @Test
+    void ignoresClosedDaysAndFinalsForOpenSessionsBeforeSelectingTheLatestPrice() {
+        insertObservedPrice("2026-06-01", "final", "8.10", "8.20", "8.05", "8.18", "8.12", "1200000",
+                OffsetDateTime.parse("2026-06-01T18:10:00Z"));
+        insertObservedPrice("2026-06-02", "final", "8.18", "8.30", "8.15", "8.25", null, "900000",
+                OffsetDateTime.parse("2026-06-02T18:10:00Z"));
+        jdbcTemplate.update("""
+                update market_calendar_day set closes_at = '2026-06-02 18:20:00Z',
+                    final_expected_at = '2026-06-02 18:25:00Z' where session_date = '2026-06-02'
+                """);
+        String path = "/listings/{id}/prices/latest";
+        assertThat(restTemplate.getForObject(path, Map.class, listingId)).containsEntry("price", 8.18);
+        assertThat(restTemplate.getForObject(path + "?status=final", Map.class, listingId)).containsEntry("price", 8.18);
+        jdbcTemplate.update("""
+                update market_calendar_day set opens_at = null, closes_at = null, final_expected_at = null
+                where session_date = '2026-06-02'
+                """);
+        assertThat(restTemplate.getForObject(path, Map.class, listingId)).containsEntry("price", 8.18);
     }
 
     @Test

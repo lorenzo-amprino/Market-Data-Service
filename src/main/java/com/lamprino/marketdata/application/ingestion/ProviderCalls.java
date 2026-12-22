@@ -1,6 +1,8 @@
 package com.lamprino.marketdata.application.ingestion;
 
 import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.LongConsumer;
@@ -23,15 +25,24 @@ public class ProviderCalls {
     public record Settings(Map<String, Limits> providers) {}
 
     public record Limits(@DefaultValue("1s") Duration spacing, @DefaultValue("3") int attempts,
-                         @DefaultValue("1s") Duration backoff) {
+                         @DefaultValue("1s") Duration backoff, List<Quota> quotas) {
         public Limits {
+            quotas = quotas == null ? List.of() : List.copyOf(quotas);
             if (!spacing.isPositive() || attempts < 1 || !backoff.isPositive()) {
                 throw new IllegalArgumentException("Provider spacing, attempts and backoff must be positive");
             }
         }
     }
 
-    private static final Limits DEFAULT = new Limits(Duration.ofSeconds(1), 3, Duration.ofSeconds(1));
+    public record Quota(int requests, Duration window) {
+        public Quota {
+            if (requests < 1 || window == null || !window.isPositive()) {
+                throw new IllegalArgumentException("Provider quota requests and window must be positive");
+            }
+        }
+    }
+
+    private static final Limits DEFAULT = new Limits(Duration.ofSeconds(1), 3, Duration.ofSeconds(1), List.of());
     private final Map<String, Limits> limits;
     private final Map<String, Gate> gates = new ConcurrentHashMap<>();
     private final LongSupplier nanos;
@@ -63,7 +74,7 @@ public class ProviderCalls {
     }
 
     public void acquire(String provider) {
-        gates.computeIfAbsent(provider, ignored -> new Gate()).acquire(limits.getOrDefault(provider, DEFAULT));
+        gates.computeIfAbsent(provider, key -> new Gate(limits.getOrDefault(key, DEFAULT))).acquire();
     }
 
     <T> T retry(String provider, Supplier<T> operation) {
@@ -86,16 +97,46 @@ public class ProviderCalls {
     }
 
     private class Gate {
+        private final Limits policy;
+        private final List<QuotaWindow> windows;
         private Long last;
 
-        synchronized void acquire(Limits policy) {
-            if (last != null) {
-                long remaining = policy.spacing().toNanos() - (nanos.getAsLong() - last);
-                if (remaining > 0) {
-                    pause.accept(remaining);
+        Gate(Limits policy) {
+            this.policy = policy;
+            windows = policy.quotas().stream().map(QuotaWindow::new).toList();
+        }
+
+        synchronized void acquire() {
+            while (true) {
+                long now = nanos.getAsLong();
+                long remaining = last == null ? 0 : policy.spacing().toNanos() - (now - last);
+                for (var window : windows) {
+                    remaining = Math.max(remaining, window.delay(now));
                 }
+                if (remaining <= 0) {
+                    windows.forEach(window -> window.attempts.addLast(now));
+                    last = now;
+                    return;
+                }
+                pause.accept(remaining);
             }
-            last = nanos.getAsLong();
+        }
+    }
+
+    private static class QuotaWindow {
+        private final Quota quota;
+        private final ArrayDeque<Long> attempts = new ArrayDeque<>();
+
+        QuotaWindow(Quota quota) {
+            this.quota = quota;
+        }
+
+        long delay(long now) {
+            long window = quota.window().toNanos();
+            while (!attempts.isEmpty() && now - attempts.getFirst() >= window) {
+                attempts.removeFirst();
+            }
+            return attempts.size() < quota.requests() ? 0 : window - (now - attempts.getFirst());
         }
     }
 }

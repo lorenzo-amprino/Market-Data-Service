@@ -8,8 +8,10 @@ import static org.mockito.Mockito.when;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -29,11 +31,15 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.lamprino.marketdata.application.discovery.AcquisitionWorker;
 import com.lamprino.marketdata.application.discovery.QualifiedAcquisitionProvider;
+import com.lamprino.marketdata.application.ingestion.InstrumentReferenceMaintenance;
+import com.lamprino.marketdata.application.ingestion.QualifiedInstrumentReferenceFeed;
 import com.lamprino.marketdata.domain.firds.FirdsCensus;
 import com.lamprino.marketdata.domain.firds.FirdsFull;
 import com.lamprino.marketdata.domain.firds.FirdsReport;
 import com.lamprino.marketdata.domain.model.AcquisitionEvidence;
 import com.lamprino.marketdata.domain.model.AcquisitionEvidence.Line;
+import com.lamprino.marketdata.domain.repository.InstrumentReferenceRepository.Evidence;
+import com.lamprino.marketdata.domain.repository.InstrumentReferenceRepository.Target;
 import com.lamprino.marketdata.domain.repository.UniverseMembershipRepository;
 
 @Testcontainers
@@ -51,6 +57,7 @@ class AcquisitionIT {
     @Autowired AcquisitionWorker worker;
     @Autowired UniverseMembershipRepository memberships;
     @Autowired FirdsCensus census;
+    @Autowired InstrumentReferenceMaintenance references;
     @MockitoBean QualifiedAcquisitionProvider fixture;
 
     @BeforeEach
@@ -60,6 +67,39 @@ class AcquisitionIT {
         db.update("insert into venue values ('XETR','Xetra','DE','Europe/Berlin','XETR', now(), now())");
         when(fixture.providerCode()).thenReturn("fixture");
         when(fixture.acquisitionEnabled()).thenReturn(true);
+    }
+
+    @Test
+    void verifiesOutsideFirdsReferenceRefreshOnlyWhenTheAcquiredInstrumentIsEnrolled() {
+        when(fixture.verify("VWCE.DE"))
+                .thenReturn(evidence(new Line("IE00BK5BQT80", "XETR", "VWCE", "EUR", "active")));
+        var request = submit(Map.of("provider", "fixture", "provider_identifier", "VWCE.DE"));
+        worker.processNext();
+        var result = status(request).path("result");
+        var instrument = UUID.fromString(result.path("instrument_id").asText());
+        var listing = UUID.fromString(result.path("listing_id").asText());
+        var attempts = new ArrayList<Target>();
+        QualifiedInstrumentReferenceFeed feed = new QualifiedInstrumentReferenceFeed() {
+            public String providerCode() { return "fixture"; }
+            public String cron() { return "0 0 6 * * *"; }
+            public Optional<Evidence> verify(Target target) {
+                attempts.add(target);
+                return Optional.of(new Evidence("IE00BK5BQT80", "Verified name", "active", "fixture:refresh"));
+            }
+        };
+        references.run(feed);
+        assertThat(attempts).isEmpty();
+        http.put("/instruments/{id}/universe-membership", Map.of("member", true), instrument);
+        references.run(feed);
+        assertThat(attempts).containsExactly(new Target(instrument, "IE00BK5BQT80", "VWCE.DE"));
+        assertThat(http.getForObject("/instruments/{id}", JsonNode.class, instrument).path("name").asText())
+                .isEqualTo("Verified name");
+        assertThat(memberships.findListingMembership(listing).orElseThrow().universeMember()).isFalse();
+        http.put("/instruments/{id}/universe-membership", Map.of("member", false), instrument);
+        references.run(feed);
+        assertThat(attempts).hasSize(1);
+        assertThat(http.getForObject("/instruments/{id}", JsonNode.class, instrument).path("name").asText())
+                .isEqualTo("Verified name");
     }
 
     @Test

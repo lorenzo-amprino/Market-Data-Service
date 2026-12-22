@@ -32,11 +32,15 @@ public class FirdsCensusJob {
     public void run() {
         LOG.info("job=firds_full provider=esma status=started");
         var full = calls.retry("esma", source::latest);
-        // A streamed transfer can already have emitted rows. Retry outside the publication transaction.
-        calls.retry("esma", () -> {
-            census.publish(new FirdsCensus.Snapshot(full, clock.instant()), sink -> source.read(full, sink));
-            return null;
-        });
+        for (int part = 1; part <= full.sources().size(); part++) {
+            int currentPart = part;
+            // Each attempt commits the complete part or rolls back everything emitted by its stream.
+            calls.retry("esma", () -> {
+                census.stagePart(full, currentPart, sink -> source.readPart(full, currentPart, sink));
+                return null;
+            });
+        }
+        census.publishStaged(new FirdsCensus.Snapshot(full, clock.instant()));
         listings.run();
         LOG.info("job=firds_full provider=esma release={} status=finished", full.release());
     }

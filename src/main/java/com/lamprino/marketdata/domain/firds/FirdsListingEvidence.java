@@ -5,10 +5,21 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.List;
+
+import com.lamprino.marketdata.domain.model.ListingLookupKey;
 
 /** Normalized attestations supplied only by qualified reference adapters. */
 public final class FirdsListingEvidence {
     private FirdsListingEvidence() {}
+
+    public record Batch(List<Line> lines, List<Lifecycle> lifecycle, List<Primary> primary) {
+        public Batch {
+            lines = List.copyOf(lines);
+            lifecycle = List.copyOf(lifecycle);
+            primary = List.copyOf(primary);
+        }
+    }
 
     public record Proof(String source, String reference, Instant retrievedAt, LocalDate effectiveDate) {
         public Proof {
@@ -20,7 +31,7 @@ public final class FirdsListingEvidence {
 
     public record Venue(String code, String name, String timezone, String calendar) {
         public boolean complete() {
-            if (blank(code) || blank(name) || blank(timezone) || blank(calendar)) {
+            if (!ListingLookupKey.validVenue(code) || blank(name) || blank(timezone) || blank(calendar)) {
                 return false;
             }
             try {
@@ -37,8 +48,9 @@ public final class FirdsListingEvidence {
     public record Line(String isin, String tradingMic, Venue venue, String lineKey, String symbol,
             String currency, String status, String aliasReference, LineChange change, Proof proof) {
         public boolean complete() {
-            return !blank(isin) && !blank(tradingMic) && venue != null && venue.complete()
-                    && !blank(lineKey) && !blank(symbol) && currency != null && currency.matches("[A-Z]{3}")
+            return !blank(isin) && ListingLookupKey.validVenue(tradingMic) && venue != null && venue.complete()
+                    && !blank(lineKey) && ListingLookupKey.validSymbol(symbol)
+                    && currency != null && currency.matches("[A-Z]{3}")
                     && isStatus(status) && change != null
                     && (change == LineChange.SNAPSHOT || proof.effectiveDate() != null)
                     && (tradingMic.equals(venue.code()) || (!blank(aliasReference)

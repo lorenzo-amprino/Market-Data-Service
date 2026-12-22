@@ -68,6 +68,7 @@ class FirdsCensusIT {
         var now = Instant.parse("2026-12-06T00:00:00Z");
         var firstReport = new FirdsReport("IE0000830129", "Barings", "CMXXXS", "XOFF", null);
         var secondReport = new FirdsReport("LU0290358497", "XEON", "CEOGES", "ETFP", null);
+        var alternateName = new FirdsReport(secondReport.isin(), "Xtrackers Overnight Rate Swap", "CEOGES", "XETA", null);
         census.publish(new FirdsCensus.Snapshot(old, now), sink -> sink.accept(firstReport));
         var requests = new ArrayList<String>();
         var source = new FirdsSource() {
@@ -83,6 +84,9 @@ class FirdsCensusIT {
                 sink.accept(part.equals("part-one.zip") ? firstReport : secondReport);
                 if (part.equals("part-two.zip") && interrupted) {
                     throw new IllegalStateException("archive interrupted");
+                }
+                if (part.equals("part-two.zip")) {
+                    sink.accept(alternateName);
                 }
             }
         };
@@ -101,8 +105,10 @@ class FirdsCensusIT {
         assertThat(requests).containsExactly("part-one.zip", "part-two.zip", "part-two.zip");
         var reports = new ArrayList<FirdsReport>();
         census.read(next.release(), reports::add);
-        assertThat(reports).containsExactlyInAnyOrder(firstReport, secondReport);
-        assertThat(catalog.findByIsin(secondReport.isin())).isPresent();
+        assertThat(reports).containsExactlyInAnyOrder(firstReport, secondReport, alternateName);
+        var admitted = catalog.findByIsin(secondReport.isin()).orElseThrow().instrument();
+        assertThat(admitted.name()).isEqualTo("XEON");
+        assertThat(admitted.cfiGroup()).isEqualTo("CE");
     }
 
     @Test
@@ -199,7 +205,7 @@ class FirdsCensusIT {
         source.interrupted = false;
         job.run();
         assertThat(census.latest().orElseThrow().full()).isEqualTo(second);
-        for (String isin : List.of(newIsin, "LU0052221412", "US0378331005", "US5949181045")) {
+        for (String isin : List.of(newIsin, "LU0052221412", "US0378331005")) {
             assertThat(catalog.findByIsin(isin)).isEmpty();
         }
         var stillEtf = catalog.findById(existingId).orElseThrow();
@@ -210,6 +216,7 @@ class FirdsCensusIT {
         source.current = third;
         job.run();
         var updated = catalog.findById(existingId).orElseThrow();
+        assertThat(updated.name()).isEqualTo("World");
         assertThat(updated.instrumentType()).isEqualTo("collective_investment_vehicle");
         assertThat(updated.cfiGroup()).isEqualTo("CI");
         assertThat(updated.metadata()).isEmpty();
@@ -223,6 +230,8 @@ class FirdsCensusIT {
         assertThat(catalog.findListingsByInstrumentId(admitted.instrumentId())).isEmpty();
         assertThat(membership.findFinancialInstrumentMembership(admitted.instrumentId()).orElseThrow().universeMember())
                 .isTrue();
+        assertThat(catalog.findByIsin("US5949181045").orElseThrow().instrument().name())
+                .isEqualTo("US5949181045");
 
         membership.updateFinancialInstrumentMembership(existingId, false);
         source.current = fourth;

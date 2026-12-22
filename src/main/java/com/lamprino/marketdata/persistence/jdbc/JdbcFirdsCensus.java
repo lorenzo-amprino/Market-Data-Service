@@ -125,7 +125,7 @@ public class JdbcFirdsCensus implements FirdsCensus {
                 ),
                 coherent as (
                     select isin, left(min(cfi), 2) as cfi_group,
-                           case when count(distinct name) = 1 then min(name) end as verified_name
+                           min(name collate "C") as provisional_name
                     from reports
                     group by isin
                     having min(cfi) = max(cfi) and min(cfi) ~ '^C[EIBHSFPM][A-Z]{4}$'
@@ -134,12 +134,12 @@ public class JdbcFirdsCensus implements FirdsCensus {
                     id, isin, name, instrument_type, cfi_group, classification_release,
                     status, data_availability, universe_member, created_at, updated_at
                 )
-                select gen_random_uuid(), coherent.isin, coalesce(existing.name, coherent.verified_name),
+                select gen_random_uuid(), coherent.isin,
+                       coalesce(existing.name, coherent.provisional_name, coherent.isin),
                        case when coherent.cfi_group = 'CE' then 'etf' else 'collective_investment_vehicle' end,
                        coherent.cfi_group, ?, 'active', 'available', true, now(), now()
                 from coherent
                 left join financial_instrument existing on existing.isin = coherent.isin
-                where existing.id is not null or coherent.verified_name is not null
                 order by coherent.isin
                 on conflict (isin) where isin is not null do update set
                     instrument_type = excluded.instrument_type,
